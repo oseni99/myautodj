@@ -18,7 +18,7 @@
   master.connect(ctx.destination);
 
   const cache = new Map();
-  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false;
+  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false, startId = 0;
 
   const $ = id => document.getElementById(id);
   // Run `fn` at `time` on the audio clock, which stands still while the mix is
@@ -310,9 +310,10 @@
   async function startMix(idx, pos) {
     stopMix();
     running = true; currentIdx = idx;
+    const id = ++startId; // a newer start (Skip while loading) supersedes this one
     $("mixNow").textContent = "Preparing key-locked stems… (first time takes up to a minute per song)";
     const [clip] = await Promise.all([loadClip(plan[idx]), plan[idx + 1] && loadClip(plan[idx + 1])]);
-    if (!running) return;
+    if (!running || id !== startId) return;
     current = startDeck(plan[idx], clip, ctx.currentTime + 0.1, Math.max(plan[idx].entry, pos ?? plan[idx].entry), 1);
     decks = [current];
     if (isLast(idx)) endOfSet(current);
