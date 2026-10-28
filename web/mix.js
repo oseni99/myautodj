@@ -266,6 +266,9 @@
 
   // For checking beat alignment from the browser console.
   window.mixDebug = () => ({ plan, next, current, posAt, timeAt });
+  // For the beat layer (beats.js).
+  window.mixState = () => ({ running, current, next, posAt, timeAt });
+  window.mixMaster = master;
 
   setInterval(() => {
     if (!running || !current) return;

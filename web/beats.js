@@ -1,0 +1,185 @@
+// Beat layer: extra percussion played on top of the mix, locked to the
+// playing song's beat grid (including through tempo rides and blends).
+// All sounds are synthesized, so there are no samples to license.
+// Uses ctx, genreOf and the mixState()/mixMaster hooks from mix.js.
+(() => {
+  const LOOKAHEAD = 0.15; // seconds of notes scheduled ahead of the clock
+  const $ = id => document.getElementById(id);
+
+  // ---------- sounds ----------
+  const noise = (() => {
+    const b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return b;
+  })();
+  const bus = ctx.createGain();
+  bus.connect(window.mixMaster);
+
+  // A gain envelope: quick attack, exponential decay. Returns the gain node.
+  function env(t, v, decay, attack = 0.002) {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(v, 0.0002), t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    g.connect(bus);
+    return g;
+  }
+  function osc(type, t, f0, f1, glide, dur, out) {
+    const o = ctx.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + glide);
+    o.connect(out); o.start(t); o.stop(t + dur);
+  }
+  function hiss(t, dur, out, filterType, freq, q = 1) {
+    const s = ctx.createBufferSource(); s.buffer = noise;
+    const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q;
+    s.connect(f).connect(out); s.start(t, Math.random() * 0.5, dur);
+    return f;
+  }
+
+  const SOUNDS = {
+    kick: (t, v) => osc("sine", t, 120, 45, 0.08, 0.3, env(t, v, 0.25)),
+    shaker: (t, v) => hiss(t, 0.08, env(t, v * 0.35, 0.05, 0.006), "bandpass", 7000, 0.8),
+    rim: (t, v) => { const e = env(t, v * 0.45, 0.035); osc("triangle", t, 1750, 1750, 0, 0.05, e); hiss(t, 0.03, e, "bandpass", 3000, 2); },
+    clave: (t, v) => osc("sine", t, 2500, 2500, 0, 0.06, env(t, v * 0.4, 0.045)),
+    congaHi: (t, v) => osc("sine", t, 390, 260, 0.02, 0.25, env(t, v * 0.55, 0.18)),
+    congaLo: (t, v) => osc("sine", t, 270, 180, 0.02, 0.3, env(t, v * 0.6, 0.22)),
+    clap: (t, v) => { for (const d of [0, 0.011, 0.023]) hiss(t + d, 0.05, env(t + d, v * 0.5, d === 0.023 ? 0.14 : 0.01), "bandpass", 1400, 1.2); },
+    // Talking drum: a pitch bend up (squeeze) or down (release).
+    talkUp: (t, v) => osc("triangle", t, 140, 230, 0.12, 0.3, env(t, v * 0.5, 0.25)),
+    talkDown: (t, v) => osc("triangle", t, 230, 140, 0.12, 0.3, env(t, v * 0.5, 0.25)),
+    // Log drum: a short pitched thump on the song's root note, slightly driven.
+    log: (t, v, f) => {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = new Float32Array(256).map((_, i) => Math.tanh(2.5 * (i / 128 - 1)));
+      shaper.connect(env(t, v * 0.7, 0.35, 0.004));
+      osc("sine", t, f * 1.6, f, 0.03, 0.45, shaper);
+      osc("triangle", t, f * 3.2, f * 2, 0.03, 0.2, env(t, v * 0.12, 0.12));
+    },
+  };
+
+  // Rising noise sweep from t0 to t1, then an impact on t1 (the groove swap).
+  function riser(t0, t1, v) {
+    const g = ctx.createGain(); g.connect(bus);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35 * v, t1 - 0.02);
+    g.gain.linearRampToValueAtTime(0, t1);
+    const f = hiss(t0, t1 - t0, g, "bandpass", 400, 3);
+    f.frequency.setValueAtTime(400, t0); f.frequency.exponentialRampToValueAtTime(7000, t1);
+    SOUNDS.kick(t1, v);
+    hiss(t1, 0.6, env(t1, 0.4 * v, 0.5), "lowpass", 5000);
+  }
+
+  // ---------- patterns ----------
+  // 16 steps per bar; each part has a minimum intensity before it plays.
+  // Velocity arrays list the steps that hit.
+  const KITS = {
+    afrobeats: {
+      swing: 0.12, // fraction of a 16th the off-16ths are pushed late
+      parts: [
+        { sound: "shaker", min: 0, hits: { 0: .45, 1: .3, 2: .9, 3: .3, 4: .45, 5: .3, 6: .9, 7: .3, 8: .45, 9: .3, 10: .9, 11: .3, 12: .45, 13: .3, 14: .9, 15: .3 } },
+        { sound: "rim", min: 35, hits: { 0: .8, 3: .7, 6: .7, 10: .8, 12: .6 } }, // the 3-3-2 Afrobeats bell
+        { sound: "congaHi", min: 60, hits: { 2: .6, 3: .5, 10: .6 } },
+        { sound: "congaLo", min: 60, hits: { 7: .7, 14: .7 } },
+      ],
+      // Talking-drum fill across the last two beats of every 8-bar phrase
+      fill: { min: 80, hits: { 8: "talkUp", 10: "talkDown", 11: "talkUp", 12: "talkDown", 14: "talkUp" } },
+    },
+    amapiano: {
+      swing: 0.2,
+      parts: [
+        { sound: "shaker", min: 0, hits: { 0: .4, 1: .25, 2: .8, 3: .3, 4: .4, 5: .25, 6: .8, 7: .3, 8: .4, 9: .25, 10: .8, 11: .3, 12: .4, 13: .25, 14: .8, 15: .3 } },
+        { sound: "clap", min: 35, hits: { 4: .7, 12: .7 } },
+        { sound: "rim", min: 35, hits: { 3: .4, 7: .4, 11: .4, 15: .3 } },
+        { sound: "log", min: 60, hits: { 0: .9, 3: .8, 6: .8, 12: .7, 14: .9 }, notes: { 14: 1.5 } }, // 14 hits the fifth
+      ],
+      fill: { min: 80, hits: { 8: "log", 10: "log", 12: "log", 13: "log", 14: "log", 15: "log" } },
+    },
+  };
+
+  const NOTES = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+  // Root note of the song's key, placed between 41 and 82 Hz for the log drum.
+  function rootHz(key) {
+    const semi = NOTES[(key || "A").split(" ")[0]] ?? 9;
+    let f = 55 * Math.pow(2, (semi - 9) / 12);
+    while (f < 41) f *= 2;
+    while (f >= 82) f /= 2;
+    return f;
+  }
+
+  // ---------- settings ----------
+  const settings = { on: false, kit: "auto", amount: 50 };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem("beatLayer") || "{}")); } catch {}
+  const save = () => { try { localStorage.setItem("beatLayer", JSON.stringify(settings)); } catch {} };
+  $("beatsOn").checked = settings.on; $("beatKit").value = settings.kit; $("beatAmt").value = settings.amount;
+  $("beatsOn").onchange = e => { settings.on = e.target.checked; save(); };
+  $("beatKit").onchange = e => { settings.kit = e.target.value; save(); };
+  $("beatAmt").oninput = e => { settings.amount = +e.target.value; save(); };
+
+  // ---------- scheduler ----------
+  let scheduledTo = 0, lastDeck = null;
+  const risers = new WeakSet();
+  window.beatLog = []; // recent [clockTime, sound] pairs, for checking timing
+
+  const kitFor = d => KITS[settings.kit === "auto" ? genreOf(d.t) : settings.kit];
+
+  // Song position of 16th step k, read from the stored beat grid (not rebuilt
+  // from the rounded tempo, which drifts a few ms by the end of a song).
+  function stepPos(beats, k) {
+    const i = Math.min(Math.max(Math.floor(k / 4), 0), beats.length - 2);
+    return beats[i] + (k - 4 * i) * (beats[i + 1] - beats[i]) / 4;
+  }
+  function firstStep(beats, pos) {
+    let lo = 0, hi = beats.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; beats[m] <= pos ? lo = m : hi = m; }
+    let k = 4 * lo;
+    while (stepPos(beats, k) < pos) k++;
+    return k;
+  }
+
+  // Schedule every 16th step of deck d's grid that falls in [from, to).
+  function scheduleSteps(st, d, from, to) {
+    const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
+    const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
+    // Start a little early: a swung note can land in this window from a step just before it.
+    const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);
+    const level = settings.amount, vol = 0.35 + 0.65 * level / 100, f = rootHz(a.key);
+    for (let k = firstStep(beats, p0); stepPos(beats, k) < p1; k++) {
+      const step = (((k - kDown) % 16) + 16) % 16, bar = Math.floor((k - kDown) / 16);
+      let t = st.timeAt(d, stepPos(beats, k));
+      if (step % 2) t += kit.swing * (st.timeAt(d, stepPos(beats, k + 1)) - t); // swing the off-16ths
+      if (t < from || t >= to) continue;
+      const fillBar = kit.fill && level >= kit.fill.min && ((bar % 8) + 8) % 8 === 7 && kit.fill.hits[step];
+      for (const p of kit.parts) {
+        if (level < p.min || p.hits[step] == null) continue;
+        if (fillBar && p.sound !== "shaker") continue; // the fill takes over this bar's second half
+        SOUNDS[p.sound](t, p.hits[step] * vol, f * (p.notes?.[step] ?? 1));
+        window.beatLog.push([t, p.sound]);
+      }
+      if (fillBar) { SOUNDS[kit.fill.hits[step]](t, 0.8 * vol, f * (step % 2 ? 1.5 : 1)); window.beatLog.push([t, kit.fill.hits[step]]); }
+    }
+    if (window.beatLog.length > 400) window.beatLog.splice(0, 200);
+  }
+
+  setInterval(() => {
+    const st = window.mixState(), now = ctx.currentTime;
+    bus.gain.value = settings.on ? 1 : 0;
+    if (!settings.on || !st.running || !st.current) { scheduledTo = now; lastDeck = null; return; }
+    const lead = time => st.next && time >= st.next.tExit ? st.next.B : st.current;
+    if (lead(now) !== lastDeck && lastDeck !== st.current) scheduledTo = now; // mix restarted or skipped
+    lastDeck = lead(now);
+    const from = Math.max(scheduledTo, now), to = now + LOOKAHEAD;
+    // The two songs' grids meet at the exit downbeat, so split the window there.
+    const cut = st.next && from < st.next.tExit && st.next.tExit < to ? st.next.tExit : null;
+    if (cut) { scheduleSteps(st, st.current, from, cut); scheduleSteps(st, st.next.B, cut, to); }
+    else scheduleSteps(st, lead(from), from, to);
+    scheduledTo = to;
+
+    // A riser into each groove swap (bar 9 of a blend) or into a reset.
+    const m = st.next;
+    if (m && !risers.has(m) && settings.amount >= 20) {
+      const bar = m.style === "blend" ? 240 / m.A.s.meet : 240 / (m.A.t.analysis.bpm * m.A.s.rout);
+      const hit = m.style === "blend" ? m.tExit + 8 * bar : m.tExit;
+      if (hit - 4 * bar > now) { riser(hit - 4 * bar, hit, 0.5 + settings.amount / 200); risers.add(m); }
+    }
+  }, 25);
+})();
