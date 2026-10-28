@@ -19,7 +19,7 @@
   master.connect(ctx.destination);
 
   const cache = new Map();
-  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false;
+  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null;
 
   const $ = id => document.getElementById(id);
   const bar = t => 240 / t.analysis.bpm;
@@ -77,7 +77,10 @@
 
   // ---------- planning ----------
   // Work out every song's tempo curve up front, since each depends on its neighbours.
-  function makePlan(order) {
+  // `live` ({ prev, keep, from }): replanning a running mix. The first `keep` songs
+  // stay as planned in `prev`, as does how song `keep` comes in; if that song is
+  // playing at position `from`, its exit (and ride) can't start before then.
+  function makePlan(order, live) {
     const p = order.map(t => ({ t, entry: entryPoint(t), rin: 1, rout: 1 }));
     for (let i = 0; i + 1 < p.length; i++) {
       const bpmA = p[i].t.analysis.bpm, bpmB = p[i + 1].t.analysis.bpm;
@@ -93,16 +96,34 @@
         p[i + 1].entry = dropIn(p[i + 1].t);
       }
     }
+    if (live) {
+      p.splice(0, live.keep, ...live.prev.slice(0, live.keep));
+      const { entry, rin } = live.prev[live.keep];
+      Object.assign(p[live.keep], { entry, rin });
+    }
     p.forEach((s, i) => {
-      const b = bar(s.t), last = i === p.length - 1;
+      if (i < live?.keep) return;
+      const b = bar(s.t);
       s.inEnd = s.entry + (i > 0 ? BLEND_BARS * b : 0);
       s.settleEnd = s.rin === 1 ? s.inEnd : s.inEnd + SETTLE_BARS * b;
-      if (last) {
+      let min = s.inEnd + 8 * b;
+      if (i === live?.keep && live.from != null && i + 1 < p.length) {
+        const limit = Math.min(s.t.analysis.duration, s.t.stem_seconds) - 1, from = live.from;
+        min = Math.max(min, from + (s.style === "blend" ? RIDE_BARS : 0) * b);
+        if (s.style === "blend" && exitPoint(s.t, "blend", min) + BLEND_BARS * b > limit) {
+          // No room left for a tempo ride: echo out instead.
+          Object.assign(s, { style: "reset", rout: 1 });
+          Object.assign(p[i + 1], { rin: 1, entry: dropIn(p[i + 1].t) });
+          min = Math.max(s.inEnd + 8 * b, from);
+        }
+        s.late = s.style === "reset" && exitPoint(s.t, "reset", min) + 4 * b > limit; // the next song starts after this one ends
+      }
+      if (i === p.length - 1 || s.late) {
         s.end = Math.min(s.t.analysis.duration, s.t.stem_seconds);
         s.settleEnd = Math.min(s.settleEnd, s.end);
         s.curve = [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.end, 1]];
       } else {
-        s.exit = exitPoint(s.t, s.style, s.inEnd + 8 * b);
+        s.exit = exitPoint(s.t, s.style, min);
         s.rideStart = Math.max(s.exit - RIDE_BARS * b, s.settleEnd);
         s.end = s.exit + (s.style === "blend" ? BLEND_BARS : 4) * b;
         // A short song may still be settling when its ride starts: go straight from rin to rout.
@@ -118,8 +139,9 @@
 
   // Stems for a planned song: originals if its tempo never moves, otherwise
   // a key-locked render from the helper. `map` pairs buffer time with song position.
+  const clipKey = s => s.t.id + JSON.stringify(s.curve);
   function loadClip(s) {
-    if (!cache.has(s.t.id)) cache.set(s.t.id, (async () => {
+    if (!cache.has(clipKey(s))) cache.set(clipKey(s), (async () => {
       let urls = s.t.stems, map = [[0, 0], [s.t.stem_seconds, s.t.stem_seconds]];
       if (s.curve.some(k => k[1] !== 1)) {
         const r = await (await fetch(`/api/tracks/${s.t.id}/render`, {
@@ -131,7 +153,7 @@
       const bufs = await Promise.all(STEMS.map(async st => ctx.decodeAudioData(await (await fetch(urls[st])).arrayBuffer())));
       return { bufs: Object.fromEntries(STEMS.map((st, i) => [st, bufs[i]])), map, inv: map.map(([o, p]) => [p, o]) };
     })());
-    return cache.get(s.t.id);
+    return cache.get(clipKey(s));
   }
 
   // ---------- decks ----------
@@ -231,7 +253,7 @@
     if (!running) return;
     current = startDeck(plan[idx], clip, ctx.currentTime + 0.1, Math.max(plan[idx].entry, pos ?? plan[idx].entry), 1);
     decks = [current];
-    if (!plan[idx + 1]) fadeOutLast(current);
+    if (isLast(idx)) endOfSet(current);
     scheduleNext();
     $("mixSkip").disabled = $("mixStop").disabled = false;
   }
@@ -239,31 +261,83 @@
   async function scheduleNext() {
     const A = current, Bs = plan[currentIdx + 1];
     next = null;
-    if (!Bs) return;
+    if (isLast(currentIdx)) return;
     const clip = await loadClip(Bs);
     if (!running || A !== current) return;
+    if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
     next = planMix(A, Bs, clip);
     decks.push(next.B);
     timers.push(setTimeout(() => {
       if (!running || next?.A !== A) return;
-      cache.delete(A.t.id);
+      cache.delete(clipKey(A.s));
       current = next.B; currentIdx++; decks = [current];
-      if (!plan[currentIdx + 1]) fadeOutLast(current);
+      if (isLast(currentIdx)) endOfSet(current);
       scheduleNext();
     }, (next.end - ctx.currentTime) * 1000 + 100));
   }
 
-  // Stems stop at 4:30, so a long last song fades out instead of cutting.
-  function fadeOutLast(d) {
-    if (d.t.analysis.duration <= d.t.stem_seconds) return;
+  // A song with nothing to mix into: the last one, or one too far gone to mix
+  // out of when a song was added (that song then starts once it ends).
+  const isLast = i => !plan[i + 1] || plan[i].late;
+  function endOfSet(d) {
     const end = timeAt(d, d.s.end);
-    STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
+    // Stems stop at 4:30, so a long song fades out instead of cutting.
+    if (d.t.analysis.duration > d.t.stem_seconds) STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
+    clearTimeout(lateTimer);
+    if (!plan[currentIdx + 1]) return;
+    loadClip(plan[currentIdx + 1]);
+    lateTimer = setTimeout(() => running && current === d && startMix(currentIdx + 1), (end - ctx.currentTime) * 1000);
+  }
+
+  // Undo a deck's scheduled fades from `at` on (a last song that now has a next).
+  function cancelFades(d, at) {
+    for (const st of STEMS) {
+      const v = levelAt(d, st, at), g = d.gains[st].gain;
+      g.cancelScheduledValues(at); g.setValueAtTime(v, at);
+      d.keys[st] = [...d.keys[st].filter(k => k[0] < at), [at, v]];
+    }
+  }
+
+  // Give a playing (or lined-up) deck a new render of its song, after the song
+  // following it changed. Renders agree up to the new tempo ride, so the cut is clean.
+  async function swapClip(d, s) {
+    const clip = await loadClip(s);
+    if (!running || !decks.includes(d)) return;
+    const at = Math.max(ctx.currentTime + 0.2, d.when), pos = posAt(d, at), off = interp(clip.inv, pos);
+    Object.assign(d, { s, clip, bufOffset: off - (at - d.when) });
+    d.srcs = d.srcs.map((old, i) => {
+      const src = ctx.createBufferSource(); src.buffer = clip.bufs[STEMS[i]];
+      src.connect(d.gains[STEMS[i]]); src.start(at, off);
+      try { old.stop(at); } catch {}
+      return src;
+    });
+  }
+
+  // Songs ticked, unticked or added mid-set: what's played, the song playing and
+  // the one already lined up stay; the rest is replanned to follow them.
+  function replanLive(songs, shape) {
+    const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
+    const fixed = plan.slice(0, fixedTo + 1).map(s => s.t), ids = new Set(fixed.map(t => t.id));
+    const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
+    const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
+    if (order.map(t => t.id).join() === plan.map(s => s.t.id).join()) return;
+    const wasLast = fixedTo === currentIdx, cur = current, B = next?.B;
+    plan = makePlan(order, wasLast ? { prev: plan, keep: currentIdx, from: posAt(cur, ctx.currentTime) + 30 } : { prev: plan, keep: currentIdx + 1 });
+    if (wasLast) {
+      // The playing song now mixes out instead of ending the set.
+      clearTimeout(lateTimer);
+      if (plan[currentIdx].late) return endOfSet(cur);
+      cancelFades(cur, ctx.currentTime + 0.1);
+      swapClip(cur, plan[currentIdx]).then(() => running && current === cur && scheduleNext());
+      return;
+    }
+    if (B) clipKey(B.s) === clipKey(plan[currentIdx + 1]) ? (B.s = plan[currentIdx + 1]) : swapClip(B, plan[currentIdx + 1]);
   }
 
   function stopMix() {
     running = false;
-    timers.forEach(clearTimeout); timers = [];
+    timers.forEach(clearTimeout); timers = []; clearTimeout(lateTimer);
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
     decks = []; current = next = null;
     $("mixSkip").disabled = $("mixStop").disabled = true;
@@ -275,21 +349,31 @@
   $("shape").onchange = () => { try { localStorage.setItem("shape", $("shape").value); } catch {} showSetlist(); };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
-  let setlist = { order: [], steps: [] }, setlistKey = "";
+  let setlist = { order: [], steps: [] }, setlistKey = "", songsKey = "";
 
-  // Recompute the planned order when the ticked songs, genres or shape change.
+  // Recompute the planned order when the ticked songs, genres or shape change;
+  // during a mix, replan what's still to come and mark where the mix is.
   window.showSetlist = () => {
-    const songs = ticked(), key = $("shape").value + songs.map(t => t.id + genreOf(t)).join();
+    const songs = ticked(), shape = $("shape").value, sk = shape + songs.map(t => t.id + genreOf(t)).join();
+    const key = sk + running + currentIdx;
     if (key === setlistKey) return;
     setlistKey = key;
-    setlist = planOrder(songs, $("shape").value);
+    if (running && plan.length) {
+      if (sk !== songsKey) replanLive(songs, shape);
+      const order = plan.map(s => s.t);
+      setlist = { order, ...planOrder.describe(order, shape) };
+    } else setlist = planOrder(songs, shape);
+    songsKey = sk;
+    const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
+    const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
-      `<li data-id="${t.id}"><b>${esc(name(t))}</b> <span class=muted>${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}</span>` +
+      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}</span>` +
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${setlist.steps[i].note}</span>` : "") + "</li>").join("");
   };
 
   $("mixPlay").onclick = () => {
     ctx.resume();
+    stopMix();
     showSetlist();
     if (!setlist.order.length) { $("mixNow").textContent = "Tick at least one ready song first."; return; }
     cache.clear();
@@ -301,7 +385,7 @@
   $("mixSkip").onclick = () => {
     let idx = currentIdx;
     if (next && ctx.currentTime > next.tRide - 12) idx++;
-    if (!plan[idx + 1]) return;
+    if (isLast(idx)) return;
     const s = plan[idx];
     startMix(idx, (s.style === "reset" ? s.exit - 4 * bar(s.t) : s.rideStart) - 10); // echo-outs have no ride
   };

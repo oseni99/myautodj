@@ -72,10 +72,11 @@ window.planOrder = (() => {
     return e; // build: calmest first
   }
 
-  return (songs, shape) => {
+  // `start`: the song the order must begin with (the one up next in a running mix).
+  const plan = (songs, shape, start) => {
     if (songs.length < 2) return { order: songs, steps: [], energy: energies(songs) };
     const E = energies(songs);
-    const first = [...songs].sort((a, b) => startScore(a, shape, E) - startScore(b, shape, E))[0];
+    const first = start ?? [...songs].sort((a, b) => startScore(a, shape, E) - startScore(b, shape, E))[0];
     // Beam search over orders, keeping the cheapest partial sets.
     let beam = [{ path: [first], cost: 0 }];
     for (let step = 1; step < songs.length; step++) {
@@ -87,7 +88,13 @@ window.planOrder = (() => {
       nextBeam.sort((a, b) => a.cost - b.cost);
       beam = nextBeam.slice(0, 200);
     }
-    const order = beam[0].path;
+    return { order: beam[0].path, ...describe(beam[0].path, shape, E) };
+  };
+  plan.describe = describe;
+  return plan;
+
+  // Notes for each step of an order (also used for a running mix's live order).
+  function describe(order, shape, E = energies(order)) {
     const steps = order.slice(1).map((b, i) => {
       const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
       return {
@@ -98,7 +105,7 @@ window.planOrder = (() => {
           (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),
       };
     });
-    return { order, steps, energy: E };
-  };
+    return { steps, energy: E };
+  }
 })();
 window.genreOf = t => t.genre ?? t.analysis?.genre_guess ?? "afrobeats";

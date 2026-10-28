@@ -36,6 +36,15 @@ STEM_WINDOW = 270.0
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def _fresh_page(request, call_next):
+    """Make the browser re-check the page's own files, so an update shows on reload."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/web/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 jobs: "queue.Queue[str]" = queue.Queue()
 _model = None
 
