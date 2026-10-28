@@ -1,4 +1,5 @@
 """Song analysis: tempo, beat grid, downbeats, key, energy and 8-bar phrases."""
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +171,31 @@ def refine_grid(result: dict, drums: np.ndarray) -> None:
     result["beats"], result["downbeats"] = move(result["beats"]), move(result["downbeats"])
     for p in result["phrases"]:
         p["start"], p["end"] = round(p["start"] + shift, 3), round(p["end"] + shift, 3)
+
+
+def _db(x: np.ndarray) -> float:
+    return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-9))
+
+
+def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarray) -> None:
+    """Energy signals and a genre guess, used to order songs in a set (stems mono, SR)."""
+    import librosa
+    hits = librosa.onset.onset_detect(y=drums, sr=SR, units="time", hop_length=256)
+    beats = len(drums) / SR * result["bpm"] / 60
+    result["drum_density"] = round(len(hits) / max(beats, 1), 2)  # drum hits per beat
+    result["drums_db"], result["bass_db"] = round(_db(drums), 1), round(_db(bass), 1)
+
+    tag = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=genre",
+                          "-of", "default=nw=1:nk=1", path], capture_output=True, text=True).stdout.strip()
+    if "piano" in tag.lower():
+        result["genre_guess"], result["genre_reason"] = "amapiano", f"file tag '{tag}'"
+    elif "afro" in tag.lower():
+        result["genre_guess"], result["genre_reason"] = "afrobeats", f"file tag '{tag}'"
+    elif 108 <= result["bpm"] <= 118 and result["bass_db"] - result["drums_db"] > -3.5:
+        # The log drum puts amapiano's bass level up with (or above) its drums.
+        result["genre_guess"], result["genre_reason"] = "amapiano", "heavy log-drum bass at amapiano tempo"
+    else:
+        result["genre_guess"], result["genre_reason"] = "afrobeats", "lighter bass / Afrobeats tempo"
 
 
 def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:

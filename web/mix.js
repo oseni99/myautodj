@@ -22,7 +22,8 @@
 
   const $ = id => document.getElementById(id);
   const bar = t => 240 / t.analysis.bpm;
-  const name = t => t.title.replace(/\.[^.]+$/, "").replace(/\(.*?\)/g, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  // Drop the extension, site tags like "(JustNaija.com)" and video IDs like "[7EgcG5Jy-yI]".
+  const name = t => t.title.replace(/\.[^.]+$/, "").replace(/\(.*?\)/g, "").replace(/\[[\w-]{8,}\]/g, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
 
   // Linear interpolation over [x, y] pairs sorted by x.
   function interp(k, x) {
@@ -227,12 +228,31 @@
     $("mixSkip").disabled = $("mixStop").disabled = true;
   }
 
+  // ---------- set order ----------
+  for (const [k, label] of Object.entries(SHAPES)) $("shape").add(new Option(label, k));
+  try { $("shape").value = localStorage.getItem("shape") || "build"; } catch {}
+  $("shape").onchange = () => { try { localStorage.setItem("shape", $("shape").value); } catch {} showSetlist(); };
+
+  const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
+  let setlist = { order: [], steps: [] }, setlistKey = "";
+
+  // Recompute the planned order when the ticked songs, genres or shape change.
+  window.showSetlist = () => {
+    const songs = ticked(), key = $("shape").value + songs.map(t => t.id + genreOf(t)).join();
+    if (key === setlistKey) return;
+    setlistKey = key;
+    setlist = planOrder(songs, $("shape").value);
+    $("setlist").innerHTML = setlist.order.map((t, i) =>
+      `<li data-id="${t.id}"><b>${esc(name(t))}</b> <span class=muted>${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}</span>` +
+      (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${setlist.steps[i].note}</span>` : "") + "</li>").join("");
+  };
+
   $("mixPlay").onclick = () => {
     ctx.resume();
-    const order = tracks.filter(t => t.status === "ready" && !excluded.has(t.id)).sort((a, b) => a.analysis.bpm - b.analysis.bpm);
-    if (!order.length) { $("mixNow").textContent = "Tick at least one ready song first."; return; }
+    showSetlist();
+    if (!setlist.order.length) { $("mixNow").textContent = "Tick at least one ready song first."; return; }
     cache.clear();
-    plan = makePlan(order);
+    plan = makePlan(setlist.order);
     startMix(0);
   };
   $("mixStop").onclick = () => { stopMix(); $("mixNow").textContent = "Stopped."; $("mixStep").textContent = ""; $("meters").hidden = true; };
@@ -263,6 +283,7 @@
     if (pos < cur.s.settleEnd && cur.s.rin !== 1 && (!next || now < next.tRide))
       $("mixStep").textContent = `Settling: ${name(cur.t)} drifting back to its own ${cur.t.analysis.bpm} BPM.`;
     $("mixNow").textContent = line;
+    for (const li of $("setlist").children) li.style.background = li.dataset.id === cur.t.id ? "#ffd" : "";
 
     const body = $("meters").querySelector("tbody");
     $("meters").hidden = false;

@@ -1,0 +1,97 @@
+// Set planner: picks the song order for a set shape by scoring every
+// song-to-song step on tempo gap, key match, energy direction and genre.
+window.SHAPES = {
+  build: "Build up (calm → peak)",
+  steady: "Steady (smoothest transitions)",
+  down: "Wind down (peak → calm)",
+  afro2ama: "Journey: Afrobeats → Amapiano",
+  ama2afro: "Journey: Amapiano → Afrobeats",
+};
+
+window.planOrder = (() => {
+  const BLEND_GAP = Math.log(1.174); // widest tempo gap a blend can cover (two 8% rides)
+
+  const genreOf = t => t.genre ?? t.analysis.genre_guess ?? "afrobeats";
+
+  // Camelot wheel distance: 0 = same key, 0.2 = neighbour or relative key, 1 = clash.
+  function keyCost(a, b) {
+    const m1 = /^(\d+)([AB])$/.exec(a), m2 = /^(\d+)([AB])$/.exec(b);
+    if (!m1 || !m2) return 0.5;
+    const dn = Math.min((+m1[1] - +m2[1] + 12) % 12, (+m2[1] - +m1[1] + 12) % 12), same = m1[2] === m2[2];
+    if (dn === 0) return same ? 0 : 0.2;
+    if (dn === 1) return same ? 0.2 : 0.6;
+    if (dn === 2 && same) return 0.6;
+    return 1;
+  }
+  const keyWord = c => c === 0 ? "same key" : c <= 0.2 ? "compatible key" : c <= 0.6 ? "nearby key" : "key clash";
+
+  // Energy 0..1 within this set: average rank of tempo, drum density and low-end loudness.
+  function energies(songs) {
+    const rank = f => {
+      const v = songs.map(f), s = [...v].sort((a, b) => a - b);
+      return v.map(x => songs.length > 1 ? s.indexOf(x) / (songs.length - 1) : 0.5);
+    };
+    const r1 = rank(t => t.analysis.bpm);
+    const r2 = rank(t => t.analysis.drum_density ?? 0);
+    const r3 = rank(t => ((t.analysis.drums_db ?? -20) + (t.analysis.bass_db ?? -20)) / 2);
+    return new Map(songs.map((t, i) => [t.id, (r1[i] + r2[i] + r3[i]) / 3]));
+  }
+
+  function stepCost(a, b, shape, E) {
+    const gap = Math.abs(Math.log(b.analysis.bpm / a.analysis.bpm));
+    const tempo = gap / BLEND_GAP + (gap > BLEND_GAP ? 3 : 0); // a reset costs a lot
+    const key = keyCost(a.analysis.camelot, b.analysis.camelot);
+    const ea = E.get(a.id), eb = E.get(b.id), ga = genreOf(a), gb = genreOf(b);
+    let energy = 0, genre = 0;
+    // Energy going the wrong way outweighs a key clash: the set's shape comes first.
+    if (shape === "build") energy = 4 * Math.max(0, ea - eb);
+    else if (shape === "down") energy = 4 * Math.max(0, eb - ea);
+    else if (shape === "steady") energy = Math.abs(eb - ea);
+    else {
+      const [from, to] = shape === "afro2ama" ? ["afrobeats", "amapiano"] : ["amapiano", "afrobeats"];
+      if (ga === to && gb === from) genre = 4; // never go back once the journey has crossed over
+      if (ga === gb) energy = 2 * Math.max(0, ea - eb); // build within each genre
+    }
+    if (ga !== gb && (shape === "build" || shape === "steady" || shape === "down")) genre = 0.3;
+    return { total: tempo + 0.8 * key + energy + genre, gap, key, blend: gap <= BLEND_GAP };
+  }
+
+  function startScore(t, shape, E) {
+    const e = E.get(t.id), g = genreOf(t);
+    if (shape === "down") return -e;
+    if (shape === "steady") return t.analysis.bpm;
+    if (shape === "afro2ama") return (g === "afrobeats" ? 0 : 10) + e;
+    if (shape === "ama2afro") return (g === "amapiano" ? 0 : 10) + e;
+    return e; // build: calmest first
+  }
+
+  return (songs, shape) => {
+    if (songs.length < 2) return { order: songs, steps: [], energy: energies(songs) };
+    const E = energies(songs);
+    const first = [...songs].sort((a, b) => startScore(a, shape, E) - startScore(b, shape, E))[0];
+    // Beam search over orders, keeping the cheapest partial sets.
+    let beam = [{ path: [first], cost: 0 }];
+    for (let step = 1; step < songs.length; step++) {
+      const nextBeam = [];
+      for (const { path, cost } of beam)
+        for (const t of songs)
+          if (!path.includes(t))
+            nextBeam.push({ path: [...path, t], cost: cost + stepCost(path[path.length - 1], t, shape, E).total });
+      nextBeam.sort((a, b) => a.cost - b.cost);
+      beam = nextBeam.slice(0, 200);
+    }
+    const order = beam[0].path;
+    const steps = order.slice(1).map((b, i) => {
+      const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
+      return {
+        blend: c.blend,
+        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? "blend" : "reset (too far to blend)"}` +
+          ` · ${keyWord(c.key)} (${a.analysis.camelot}→${b.analysis.camelot})` +
+          ` · energy ${Math.abs(de) < 0.03 ? "level" : de > 0 ? "up" : "down"}` +
+          (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),
+      };
+    });
+    return { order, steps, energy: E };
+  };
+})();
+window.genreOf = t => t.genre ?? t.analysis?.genre_guess ?? "afrobeats";

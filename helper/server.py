@@ -113,6 +113,8 @@ def _process(tid: str) -> None:
             if have and "stems" in meta else _separate(tid, src)
         drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
         analysis.refine_grid(result, drums.mean(axis=1))
+        bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
+        analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1))
         vocals, _ = sf.read(DATA / tid / "vocals.flac", dtype="float32")
         analysis.add_vocal_activity(result, vocals.mean(axis=1))
         result["exit"] = analysis.suggest_exit(result)
@@ -153,6 +155,19 @@ async def add_track(file: UploadFile):
 @app.get("/api/tracks")
 def list_tracks():
     return [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
+
+
+class GenreRequest(BaseModel):
+    genre: str  # "afrobeats" or "amapiano"
+
+
+@app.post("/api/tracks/{tid}/genre")
+def set_genre(tid: str, req: GenreRequest):
+    """Your correction of the genre guess; kept across re-analysis."""
+    if not _meta_path(tid).exists() or req.genre not in ("afrobeats", "amapiano"):
+        raise HTTPException(400)
+    _update(tid, genre=req.genre)
+    return _read_meta(tid)
 
 
 @app.post("/api/reanalyse")
