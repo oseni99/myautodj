@@ -56,6 +56,13 @@ window.planOrder = (() => {
     return { total: tempo + 0.8 * key + energy + genre, gap, key, blend: gap <= BLEND_GAP };
   }
 
+  // Tempo range of a song that could blend with both a and b, to suggest adding.
+  function bridge(a, b) {
+    const lo = Math.min(a.analysis.bpm, b.analysis.bpm), hi = Math.max(a.analysis.bpm, b.analysis.bpm);
+    const from = Math.ceil(hi / Math.exp(BLEND_GAP)), to = Math.floor(lo * Math.exp(BLEND_GAP));
+    return from <= to ? `; a song at ${from}–${to} BPM in between would blend both ways` : "";
+  }
+
   function startScore(t, shape, E) {
     const e = E.get(t.id), g = genreOf(t);
     if (shape === "down") return -e;
@@ -85,7 +92,7 @@ window.planOrder = (() => {
       const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
       return {
         blend: c.blend,
-        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? "blend" : "reset (too far to blend)"}` +
+        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? "blend" : `echo-out (too far to blend${bridge(a, b)})`}` +
           ` · ${keyWord(c.key)} (${a.analysis.camelot}→${b.analysis.camelot})` +
           ` · energy ${Math.abs(de) < 0.03 ? "level" : de > 0 ? "up" : "down"}` +
           (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),

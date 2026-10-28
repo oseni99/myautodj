@@ -58,11 +58,9 @@
         Object.assign(p[i], { style: "blend", meet, rout: meet / bpmA });
         p[i + 1].rin = meet / bpmB;
       } else {
-        // Too far apart to beat-match: still ride both as far as allowed
-        // so the jump is smaller, then reset.
-        const up = bpmB > bpmA;
-        Object.assign(p[i], { style: "reset", rout: up ? 1 + MAX_STRETCH : 1 - MAX_STRETCH });
-        p[i + 1].rin = up ? 1 - MAX_STRETCH : 1 + MAX_STRETCH;
+        // Too far apart to beat-match: no tempo rides (they'd only make both
+        // songs sound off), just an echo-out into the next song at its own tempo.
+        p[i].style = "reset";
       }
     }
     p.forEach((s, i) => {
@@ -152,27 +150,35 @@
       A.srcs.forEach(src => src.stop(k(16) + 0.1));
       return { A, B, style: "blend", tRide, tExit, end: k(16) };
     }
-    // Reset: A filters and fades out over 4 bars, B comes in under it with
-    // drums and bass, then the rest joins on its phrase.
-    const a = n => tExit + n * bar(s.t) / s.rout;
-    A.filter.frequency.setValueAtTime(20000, tExit);
-    A.filter.frequency.exponentialRampToValueAtTime(250, a(4));
-    STEMS.forEach(st => fade(A, st, a(0), a(4), 0));
-    A.srcs.forEach(src => src.stop(a(4) + 0.1));
-    const B = startDeck(Bs, clipB, a(3), Bs.entry, 0);
-    const b = n => a(3) + n * bar(Bs.t) / Bs.rin;
-    fade(B, "drums", b(0), b(0.5), 1); fade(B, "bass", b(0), b(0.5), 1);
-    fade(B, "other", b(4), b(4.5), 1); fade(B, "vocals", b(4), b(4.5), 1);
-    return { A, B, style: "reset", tRide, tExit, end: b(4.5) };
+    // Reset (echo-out): A's beat stops on the downbeat so two tempos never
+    // play together; its last bar of melody and vocals echoes away under a
+    // closing filter, and B starts clean at its own tempo two bars later.
+    const a = n => tExit + n * bar(s.t);
+    fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
+    fade(A, "other", a(0), a(1), 0); fade(A, "vocals", a(0), a(1), 0);
+    A.filter.frequency.setValueAtTime(20000, a(0));
+    A.filter.frequency.exponentialRampToValueAtTime(800, a(2));
+    const echo = ctx.createDelay(2), feedback = ctx.createGain(), tone = ctx.createBiquadFilter(), send = ctx.createGain();
+    echo.delayTime.value = 0.75 * 60 / s.t.analysis.bpm;  // dotted-eighth echo, on A's beat
+    feedback.gain.value = 0.55; tone.type = "lowpass"; tone.frequency.value = 2500;
+    send.gain.setValueAtTime(0, ctx.currentTime);
+    send.gain.setValueAtTime(0.9, a(0)); send.gain.linearRampToValueAtTime(0, a(1));
+    A.filter.connect(send).connect(echo).connect(tone).connect(feedback).connect(echo);
+    tone.connect(master);
+    timers.push(setTimeout(() => { send.disconnect(); tone.disconnect(); }, (a(8) - ctx.currentTime) * 1000));
+    A.srcs.forEach(src => src.stop(a(2) + 0.1));
+    const B = startDeck(Bs, clipB, a(2), Bs.entry, 1);
+    return { A, B, style: "reset", tRide: tExit - 4 * bar(s.t), tExit, end: a(2) + 0.2 };
   }
 
   const bpmAt = (d, now) => d.t.analysis.bpm * rateAt(d.s, posAt(d, now));
 
   function stageText(m, now) {
     const A = name(m.A.t), B = name(m.B.t), target = (m.A.t.analysis.bpm * m.A.s.rout).toFixed(1);
-    if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ` +
-      (m.style === "blend" ? `${B} will start at the same tempo.` : `${B} (${m.B.t.analysis.bpm} BPM) is still too far to beat-match, so this ends in a reset.`);
-    if (m.style === "reset") return `Reset: ${A} filters out while ${B}'s drums and bass come in.`;
+    if (m.style === "reset") return now < m.tExit
+      ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will stop on the downbeat and echo out.`
+      : `Echo-out: ${A} echoing away, ${B} starting at its own tempo.`;
+    if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ${B} will start at the same tempo.`;
     const n = Math.floor((now - m.tExit) / (240 / m.A.s.meet));
     const what = n < 4 ? `${B}'s melody creeping in over ${A}'s beat.`
       : n < 8 ? `Vocal handoff: ${A}'s vocals fading out. Groove swap at bar 9.`
@@ -261,7 +267,8 @@
     let idx = currentIdx;
     if (next && ctx.currentTime > next.tRide - 12) idx++;
     if (!plan[idx + 1]) return;
-    startMix(idx, plan[idx].rideStart - 10);
+    const s = plan[idx];
+    startMix(idx, (s.style === "reset" ? s.exit - 4 * bar(s.t) : s.rideStart) - 10); // echo-outs have no ride
   };
 
   // For checking beat alignment from the browser console.
