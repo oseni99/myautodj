@@ -21,9 +21,18 @@
   master.connect(ctx.destination);
 
   const cache = new Map();
-  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null;
+  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false;
 
   const $ = id => document.getElementById(id);
+  // Run `fn` at `time` on the audio clock, which stands still while the mix is
+  // paused (a wall-clock timer would fire mid-pause). Returns a handle for `cancel`.
+  const at = (time, fn) => { const job = { time, fn }; timers.push(job); return job; };
+  const cancel = job => { timers = timers.filter(j => j !== job); };
+  setInterval(() => {
+    const due = timers.filter(j => j.time <= ctx.currentTime);
+    timers = timers.filter(j => j.time > ctx.currentTime);
+    due.forEach(j => j.fn());
+  }, 50);
   const bar = t => 240 / t.analysis.bpm;
   // Drop the extension, site tags like "(JustNaija.com)" and video IDs like "[7EgcG5Jy-yI]".
   const name = t => t.title.replace(/\.[^.]+$/, "").replace(/\(.*?\)/g, "").replace(/\[[\w-]{8,}\]/g, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
@@ -265,7 +274,7 @@
     send.gain.setValueAtTime(0, a(0)); send.gain.linearRampToValueAtTime(0.9, tIn);
     A.filter.connect(send).connect(echo).connect(tone).connect(feedback).connect(echo);
     tone.connect(thin).connect(out).connect(master);
-    timers.push(setTimeout(() => { send.disconnect(); out.disconnect(); }, (a(8) - ctx.currentTime) * 1000));
+    at(a(8), () => { send.disconnect(); out.disconnect(); });
     A.srcs.forEach(src => src.stop(a(1)));
     const B = startDeck(Bs, clipB, tIn, Bs.entry, 1);
     return { A, B, style: "reset", tRide: tExit - 4 * bar(s.t), tExit, tIn, end: a(1) + 0.1 };
@@ -306,7 +315,7 @@
     decks = [current];
     if (isLast(idx)) endOfSet(current);
     scheduleNext();
-    $("mixSkip").disabled = $("mixStop").disabled = false;
+    $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
   }
 
   async function scheduleNext() {
@@ -319,13 +328,13 @@
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
     next = planMix(A, Bs, clip);
     decks.push(next.B);
-    timers.push(setTimeout(() => {
+    at(next.end + 0.1, () => {
       if (!running || next?.A !== A) return;
       cache.delete(clipKey(A.s));
       current = next.B; currentIdx++; decks = [current];
       if (isLast(currentIdx)) endOfSet(current);
       scheduleNext();
-    }, (next.end - ctx.currentTime) * 1000 + 100));
+    });
   }
 
   // A song with nothing to mix into: the last one, or one too far gone to mix
@@ -335,10 +344,10 @@
     const end = timeAt(d, d.s.end);
     // Stems stop at 4:30, so a long song fades out instead of cutting.
     if (d.t.analysis.duration > d.t.stem_seconds) STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
-    clearTimeout(lateTimer);
+    cancel(lateTimer);
     if (!plan[currentIdx + 1]) return;
     loadClip(plan[currentIdx + 1]);
-    lateTimer = setTimeout(() => running && current === d && startMix(currentIdx + 1), (end - ctx.currentTime) * 1000);
+    lateTimer = at(end, () => running && current === d && startMix(currentIdx + 1));
   }
 
   // Undo a deck's scheduled fades from `at` on (a last song that now has a next).
@@ -377,7 +386,7 @@
     plan = makePlan(order, wasLast ? { prev: plan, keep: currentIdx, from: posAt(cur, ctx.currentTime) + 30 } : { prev: plan, keep: currentIdx + 1 });
     if (wasLast) {
       // The playing song now mixes out instead of ending the set.
-      clearTimeout(lateTimer);
+      cancel(lateTimer);
       if (plan[currentIdx].late) return endOfSet(cur);
       cancelFades(cur, ctx.currentTime + 0.1);
       swapClip(cur, plan[currentIdx]).then(() => running && current === cur && scheduleNext());
@@ -388,10 +397,11 @@
 
   function stopMix() {
     running = false;
-    timers.forEach(clearTimeout); timers = []; clearTimeout(lateTimer);
+    timers = [];
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
     decks = []; current = next = null;
-    $("mixSkip").disabled = $("mixStop").disabled = true;
+    setPaused(false);
+    $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = true;
   }
 
   // ---------- set order ----------
@@ -434,6 +444,18 @@
     plan = makePlan(setlist.order);
     startMix(0);
   };
+  // Pause freezes the whole mix where it is, mid-song or mid-transition: the
+  // audio clock stops, and with it every scheduled fade, swap and beat.
+  function setPaused(on) {
+    paused = on;
+    on ? ctx.suspend() : ctx.resume();
+    $("mixPause").textContent = on ? "▶ Resume" : "⏸ Pause";
+  }
+  $("mixPause").onclick = () => running && setPaused(!paused);
+  document.addEventListener("keydown", e => {
+    if (e.code !== "Space" || !running || /INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)) return;
+    e.preventDefault(); setPaused(!paused);
+  });
   $("mixStop").onclick = () => { stopMix(); $("mixNow").textContent = "Stopped."; $("mixStep").textContent = ""; $("meters").hidden = true; };
   // Jump to 10 seconds before the next tempo ride (or the one after, if already in it).
   $("mixSkip").onclick = () => {
@@ -465,7 +487,7 @@
     }
     if (pos < cur.s.settleEnd && cur.s.rin !== 1 && (!next || now < next.tRide))
       $("mixStep").textContent = `Settling: ${name(cur.t)} drifting back to its own ${cur.t.analysis.bpm} BPM.`;
-    $("mixNow").textContent = line;
+    $("mixNow").textContent = (paused ? "Paused · " : "") + line;
     for (const li of $("setlist").children) li.style.background = li.dataset.id === cur.t.id ? "#ffd" : "";
 
     const body = $("meters").querySelector("tbody");
