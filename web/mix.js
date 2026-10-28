@@ -164,11 +164,14 @@
     trim.gain.value = lufs == null ? 1 : 10 ** (Math.min(6, TARGET_LUFS - lufs) / 20);
     trim.connect(filter);
     const bufOffset = interp(clip.inv, pos);
-    const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter, trim };
+    // Low cut on the drums: the DJ blend uses it to take out the kick and keep the hats.
+    const lowCut = ctx.createBiquadFilter();
+    lowCut.type = "highpass"; lowCut.frequency.value = 10; lowCut.connect(trim);
+    const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter, trim, lowCut };
     for (const st of STEMS) {
       const src = ctx.createBufferSource(); src.buffer = clip.bufs[st];
       const g = ctx.createGain(); g.gain.setValueAtTime(level, when);
-      src.connect(g).connect(trim); src.start(when, bufOffset);
+      src.connect(g).connect(st === "drums" ? lowCut : trim); src.start(when, bufOffset);
       d.srcs.push(src); d.gains[st] = g; d.keys[st] = [[when, level]];
     }
     return d;
@@ -191,6 +194,28 @@
       // Both songs are at the shared tempo here, and A's exit downbeat meets B's first downbeat.
       const B = startDeck(Bs, clipB, tExit, Bs.entry, 0);
       const k = n => tExit + n * 240 / s.meet;
+      if ($("transition").value === "dj") {
+        // DJ blend: never two kicks or two basslines, but the rest of the drums
+        // overlap so one groove hands over to the other instead of switching.
+        const cut = (d, from, to) => {
+          d.lowCut.frequency.setValueAtTime(from, k(8)); d.lowCut.frequency.exponentialRampToValueAtTime(to, k(8.25));
+        };
+        B.lowCut.frequency.value = 300;      // B's hats and percussion only, no kick
+        fade(B, "drums", k(0), k(4), 0.7);    // B's percussion creeps in under A's groove
+        fade(B, "other", k(4), k(8), 0.5);    // then B's melody
+        fade(A, "vocals", k(4), k(8), 0);     // vocal handoff: A's singer leaves
+        cut(A, 10, 300);                      // bass swap on the downbeat: A's kick and bass out,
+        fade(A, "bass", k(8), k(8.25), 0);
+        cut(B, 300, 10);                      // B's kick and bass in
+        fade(B, "drums", k(8), k(8.25), 1);
+        fade(B, "bass", k(8), k(8.25), 1);
+        fade(A, "drums", k(8.25), k(12), 0);  // A's hats carry on and fade under B's groove
+        fade(B, "other", k(8), k(10), 1);
+        fade(A, "other", k(8), k(12), 0);
+        fade(B, "vocals", k(12), k(12.5), 1);
+        A.srcs.forEach(src => src.stop(k(16) + 0.1));
+        return { A, B, style: "blend", dj: true, tRide, tExit, tIn: tExit, end: k(16) };
+      }
       // Only one groove plays at a time: B's melody arrives over A's beat,
       // then drums and bass swap together on a downbeat.
       fade(B, "other", k(0), k(4), 0.6);    // B's melody creeps in under A
@@ -237,7 +262,11 @@
       : `Echo-out: ${A} echoing away, ${B} dropping in at its own tempo.`;
     if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ${B} will start at the same tempo.`;
     const n = Math.floor((now - m.tExit) / (240 / m.A.s.meet));
-    const what = n < 4 ? `${B}'s melody creeping in over ${A}'s beat.`
+    const what = m.dj ? (n < 4 ? `${B}'s hats and percussion creeping in under ${A}'s groove.`
+      : n < 8 ? `${B}'s melody in, ${A}'s vocals fading out. Bass swap at bar 9.`
+      : n < 12 ? `Bass swapped: ${B}'s kick and bass have taken over. ${A}'s hats and melody fading.`
+      : `${B}'s vocals in.`)
+      : n < 4 ? `${B}'s melody creeping in over ${A}'s beat.`
       : n < 8 ? `Vocal handoff: ${A}'s vocals fading out. Groove swap at bar 9.`
       : n < 12 ? `Groove swapped: ${B}'s drums and bass have taken over. ${A}'s melody fading.`
       : `${B}'s vocals in.`;
@@ -347,6 +376,9 @@
   for (const [k, label] of Object.entries(SHAPES)) $("shape").add(new Option(label, k));
   try { $("shape").value = localStorage.getItem("shape") || "build"; } catch {}
   $("shape").onchange = () => { try { localStorage.setItem("shape", $("shape").value); } catch {} showSetlist(); };
+  // Read when each transition is set up, so a change applies from the next one not yet lined up.
+  try { $("transition").value = localStorage.getItem("transition") || "swap"; } catch {}
+  $("transition").onchange = () => { try { localStorage.setItem("transition", $("transition").value); } catch {} };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
   let setlist = { order: [], steps: [] }, setlistKey = "", songsKey = "";
