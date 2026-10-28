@@ -135,26 +135,112 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
         jobs.put(_p.parent.name)
 
 
-@app.post("/api/tracks")
-async def add_track(file: UploadFile):
-    body = await file.read()
+# ---------- music library ----------
+# Your songs live as normal files in this folder. Anything added to it is
+# picked up and processed; anything removed disappears from the page.
+LIBRARY = Path(os.environ.get("MYDJ_LIBRARY", Path.home() / "Music" / "mydj")).expanduser()
+LIBRARY.mkdir(parents=True, exist_ok=True)
+AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".aif", ".aiff"}
+_seen: dict[str, tuple] = {}  # library path -> (size, mtime) already imported
+
+
+def _import(body: bytes, filename: str, library_path: Path) -> dict:
+    """Register a song by its content; reuse its stems if it was imported before."""
     tid = hashlib.sha1(body).hexdigest()[:12]
+    if _meta_path(tid).exists():
+        _update(tid, library_path=str(library_path), missing=False)
+        meta = _read_meta(tid)
+        if meta["status"] == "error":
+            _update(tid, status="queued")
+            jobs.put(tid)
+        return _read_meta(tid)
     folder = DATA / tid
-    if _meta_path(tid).exists() and _read_meta(tid)["status"] in ("ready", "queued", "analysing", "splitting stems"):
-        return _read_meta(tid)  # already processed (or in progress): reuse it
     folder.mkdir(exist_ok=True)
-    name = "original" + Path(file.filename or "song.mp3").suffix.lower()
+    name = "original" + Path(filename).suffix.lower()
     (folder / name).write_bytes(body)
-    meta = {"id": tid, "title": file.filename, "file": name,
-            "url": f"/data/{tid}/{name}", "status": "queued"}
+    meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
+            "status": "queued", "library_path": str(library_path)}
     _write_meta(tid, meta)
     jobs.put(tid)
     return meta
 
 
+def _scan_library() -> None:
+    present = set()
+    for f in LIBRARY.rglob("*"):
+        if f.suffix.lower() not in AUDIO_EXT or f.name.startswith("."):
+            continue
+        st = f.stat()
+        present.add(str(f))
+        if time.time() - st.st_mtime < 3:  # still being downloaded or copied
+            continue
+        sig = (st.st_size, st.st_mtime)
+        if _seen.get(str(f)) != sig:
+            _import(f.read_bytes(), f.name, f)
+            _seen[str(f)] = sig
+    for p in DATA.glob("*/meta.json"):
+        meta = json.loads(p.read_text())
+        lp = meta.get("library_path")
+        if lp and lp not in present and not meta.get("missing"):
+            _update(meta["id"], missing=True)
+
+
+def _adopt_existing() -> None:
+    """Songs added before the library existed get a copy in the library folder."""
+    for p in DATA.glob("*/meta.json"):
+        meta = json.loads(p.read_text())
+        if meta.get("library_path") or meta["title"].startswith("synthetic"):
+            continue
+        dest = LIBRARY / meta["title"]
+        if not dest.exists():
+            dest.write_bytes((p.parent / meta["file"]).read_bytes())
+        _update(meta["id"], library_path=str(dest))
+
+
+def _library_watcher() -> None:
+    while True:
+        try:
+            _scan_library()
+        except Exception as e:  # keep watching even if one file is unreadable
+            print("library scan failed:", e)
+        time.sleep(5)
+
+
+_adopt_existing()
+threading.Thread(target=_library_watcher, daemon=True).start()
+
+
+@app.post("/api/tracks")
+async def add_track(file: UploadFile):
+    """Songs dropped on the page are saved into the library folder."""
+    body = await file.read()
+    name = Path(file.filename or "song.mp3").name
+    dest = LIBRARY / name
+    if dest.exists() and dest.read_bytes() != body:
+        dest = LIBRARY / f"{dest.stem} ({hashlib.sha1(body).hexdigest()[:6]}){dest.suffix}"
+    if not dest.exists():
+        dest.write_bytes(body)
+    st = dest.stat()
+    _seen[str(dest)] = (st.st_size, st.st_mtime)
+    return _import(body, name, dest)
+
+
 @app.get("/api/tracks")
 def list_tracks():
-    return [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
+    metas = [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
+    return [m for m in metas if not m.get("missing")]
+
+
+@app.get("/api/library")
+def library_info():
+    return {"path": str(LIBRARY)}
+
+
+@app.post("/api/library/open")
+def open_library():
+    """Show the library folder in Finder."""
+    subprocess.run(["open", str(LIBRARY)], check=False)
+    return {"ok": True}
 
 
 class GenreRequest(BaseModel):
