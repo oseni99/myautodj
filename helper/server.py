@@ -11,6 +11,7 @@ import queue
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import analysis
+import genre
 import stretch
 import youtube
 
@@ -108,9 +110,15 @@ def _separate(tid: str, src: Path) -> dict:
             "stem_speed": f"{took / (seconds / 60):.1f}s per minute of audio"}
 
 
+# Genre lookups run online in the background, alongside downloads and stem splitting.
+_lookups = ThreadPoolExecutor(4)
+
+
 def _process(tid: str) -> None:
     meta = _read_meta(tid)
     src = DATA / tid / meta["file"]
+    # Looked up once; a song not found yet is tried again (e.g. after renaming the file).
+    found = None if meta.get("genre_lookup") else _lookups.submit(genre.find, str(src), meta["title"])
     try:
         _update(tid, status="analysing")
         t0 = time.time()
@@ -124,7 +132,9 @@ def _process(tid: str) -> None:
         drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
         analysis.refine_grid(result, drums.mean(axis=1))
         bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
-        analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1))
+        if found:
+            _update(tid, genre_lookup=found.result())
+        analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1), _read_meta(tid).get("genre_lookup"))
         vocals, _ = sf.read(DATA / tid / "vocals.flac", dtype="float32")
         analysis.add_vocal_activity(result, vocals.mean(axis=1))
         result["exit"] = analysis.suggest_exit(result)
@@ -249,13 +259,16 @@ downloads: dict[str, dict] = {}  # video id -> progress shown on the page
 
 def _download(vid: str) -> None:
     state = downloads[vid]
+    found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
         path = youtube.download(vid, LIBRARY, lambda f: state.update(status="downloading", progress=round(f, 3)))
         state.update(status="saving", progress=1.0)
+        # Label uploads are titled without the artist; the saved file name has it.
+        genre_lookup = found.result() or genre.find(str(path), path.name)
         with _lib_lock:
             st = path.stat()
             _seen[str(path)] = (st.st_size, st.st_mtime)
-            meta = _import(path.read_bytes(), path.name, path, youtube_id=vid,
+            meta = _import(path.read_bytes(), path.name, path, youtube_id=vid, genre_lookup=genre_lookup,
                            source_url=f"https://www.youtube.com/watch?v={vid}")
         state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
@@ -303,13 +316,13 @@ def open_library():
 
 
 class GenreRequest(BaseModel):
-    genre: str  # "afrobeats" or "amapiano"
+    genre: str  # one of genre.GENRES
 
 
 @app.post("/api/tracks/{tid}/genre")
 def set_genre(tid: str, req: GenreRequest):
     """Your correction of the genre guess; kept across re-analysis."""
-    if not _meta_path(tid).exists() or req.genre not in ("afrobeats", "amapiano"):
+    if not _meta_path(tid).exists() or req.genre not in genre.GENRES:
         raise HTTPException(400)
     _update(tid, genre=req.genre)
     return _read_meta(tid)

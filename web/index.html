@@ -51,7 +51,7 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
   &nbsp; <label>Transition <select id="transition"><option value="dj">DJ blend (grooves overlap, bass swaps on bar 9)</option><option value="swap">Stem swap (groove switches on bar 9)</option></select></label>
   <div>
     <label><input type="checkbox" id="beatsOn"> Beat layer</label>
-    &nbsp; <label>Kit <select id="beatKit"><option value="auto">Auto (by genre)</option><option value="afrobeats">Afrobeats</option><option value="amapiano">Amapiano</option></select></label>
+    &nbsp; <label>Kit <select id="beatKit"><option value="auto">Auto (by genre)</option><option value="afrobeats">Afrobeats</option><option value="amapiano">Amapiano</option><option value="hiphop">Hip-hop</option></select></label>
     &nbsp; <label>Intensity <input type="range" id="beatAmt" min="0" max="100" value="50" style="width:140px; vertical-align:middle"></label>
     <span class="muted">shaker → + rim/clap at 35 → + congas/log drum at 60 → + fills at 80</span>
   </div>
@@ -120,6 +120,7 @@ async function upload(files) {
 async function refresh() {
   tracks = await (await fetch(API + "/api/tracks")).json();
   const rows = document.getElementById("rows");
+  if (rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return; // don't close a genre menu mid-pick
   rows.innerHTML = "";
   for (const t of tracks) {
     const a = t.analysis || {};
@@ -132,18 +133,17 @@ async function refresh() {
       <td class="${t.status === "error" ? "err" : ""}">${t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
       <td>${a.bpm ?? "–"}${a.tempo_note ? `<br><span class=muted>${a.raw_bpm} ${a.tempo_note}</span>` : ""}${a.beat_error_ms != null ? `<br><span class=muted>beat grid ±${a.beat_error_ms}ms ${a.beat_error_ms < 15 ? "(steady)" : "(loose)"}</span>` : ""}</td>
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
-      <td>${a.genre_guess ? `<button class="genre" title="${esc(t.genre ? "set by you" : "guess: " + a.genre_reason)}. Click to change.">${genreOf(t)}${t.genre ? "" : "?"}</button>` : "–"}</td>
+      <td>${a.genre_guess ? `<select class="genre" title="${esc(t.genre ? "set by you" : "detected: " + a.genre_reason)}">${Object.entries(GENRE_NAMES).map(([g, n]) => `<option value="${g}" ${genreOf(t) === g ? "selected" : ""}>${n}${t.genre || g !== genreOf(t) ? "" : "?"}</option>`).join("")}</select><br><span class=muted>${esc(t.genre ? "set by you" : a.genre_reason)}</span>${a.groove === false ? `<br><span class=err>${a.groove_note}: crossfades only</span>` : ""}` : "–"}</td>
       <td>${fmt(a.duration)}</td>
       <td>${a.quality ? `<span class="${a.quality.cutoff_khz < 17 ? "err" : ""}">${a.quality.label}</span><br><span class=muted>sound up to ${a.quality.cutoff_khz} kHz · ${a.quality.codec ?? "?"} ${a.quality.kbps || ""}k${a.quality.upscaled ? " · labelled high quality but made from a ~128k copy" : ""}${a.lufs != null ? ` · ${a.lufs} LUFS` : ""}</span>` : "–"}</td>
       <td>${t.stem_speed ?? "–"}${t.stem_time ? `<br><span class=muted>${t.stem_time}s for ${fmt(t.stem_seconds)}</span>` : ""}</td>
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");
     if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); savePicks(); window.showSetlist?.(); };
-    const gb = tr.querySelector("button.genre");
-    if (gb) gb.onclick = async e => {
-      e.stopPropagation();
-      const genre = genreOf(t) === "amapiano" ? "afrobeats" : "amapiano";
-      await fetch(`/api/tracks/${t.id}/genre`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ genre }) });
+    const gs = tr.querySelector("select.genre");
+    if (gs) gs.onclick = e => e.stopPropagation();
+    if (gs) gs.onchange = async e => {
+      await fetch(`/api/tracks/${t.id}/genre`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ genre: gs.value }) });
       refresh();
     };
     rows.appendChild(tr);

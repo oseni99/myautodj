@@ -44,6 +44,7 @@
     clave: (t, v) => osc("sine", t, 2500, 2500, 0, 0.06, env(t, v * 0.4, 0.045)),
     congaHi: (t, v) => osc("sine", t, 390, 260, 0.02, 0.25, env(t, v * 0.55, 0.18)),
     congaLo: (t, v) => osc("sine", t, 270, 180, 0.02, 0.3, env(t, v * 0.6, 0.22)),
+    hat: (t, v) => hiss(t, 0.05, env(t, v * 0.3, 0.03, 0.002), "highpass", 9000, 0.7),
     clap: (t, v) => { for (const d of [0, 0.011, 0.023]) hiss(t + d, 0.05, env(t + d, v * 0.5, d === 0.023 ? 0.14 : 0.01), "bandpass", 1400, 1.2); },
     // Talking drum: a pitch bend up (squeeze) or down (release).
     talkUp: (t, v) => osc("triangle", t, 140, 230, 0.12, 0.3, env(t, v * 0.5, 0.25)),
@@ -94,7 +95,20 @@
       ],
       fill: { min: 80, hits: { 8: "log", 10: "log", 12: "log", 13: "log", 14: "log", 15: "log" } },
     },
+    hiphop: {
+      swing: 0.08,
+      parts: [
+        { sound: "hat", min: 0, hits: { 0: .7, 2: .4, 4: .6, 6: .4, 8: .7, 10: .4, 12: .6, 14: .4 } },
+        { sound: "clap", min: 35, hits: { 4: .5, 12: .6 } }, // backbeat on 2 and 4
+        { sound: "hat", min: 60, hits: { 13: .35, 15: .45 } }, // trap-style pickups
+        { sound: "rim", min: 60, hits: { 7: .35 } },
+      ],
+      // Hi-hat roll into the next phrase
+      fill: { min: 80, hits: { 8: "hat", 9: "hat", 10: "hat", 11: "hat", 12: "hat", 13: "hat", 14: "hat", 15: "hat" } },
+    },
   };
+  // Kit per genre; genres without a matching kit get no beat layer in "auto".
+  const KIT_FOR = { afrobeats: "afrobeats", dancehall: "afrobeats", amapiano: "amapiano", hiphop: "hiphop", rnb: "hiphop" };
 
   const NOTES = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
   // Root note of the song's key, placed between 41 and 82 Hz for the log drum.
@@ -120,7 +134,7 @@
   const risers = new WeakSet();
   window.beatLog = []; // recent [clockTime, sound] pairs, for checking timing
 
-  const kitFor = d => KITS[settings.kit === "auto" ? genreOf(d.t) : settings.kit];
+  const kitFor = d => KITS[settings.kit === "auto" ? KIT_FOR[genreOf(d.t)] : settings.kit];
 
   // Song position of 16th step k, read from the stored beat grid (not rebuilt
   // from the rounded tempo, which drifts a few ms by the end of a song).
@@ -139,6 +153,7 @@
   // Schedule every 16th step of deck d's grid that falls in [from, to).
   function scheduleSteps(st, d, from, to) {
     const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
+    if (a.groove === false || !kit) return; // no steady beat to play along to, or no kit for this genre
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
     // Start a little early: a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);

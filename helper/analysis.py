@@ -7,10 +7,12 @@ from pathlib import Path
 import numpy as np
 import essentia.standard as es
 
+import genre
+
 SR = 44100
 # Afrobeats ~95-110, amapiano ~110-115. Fold detected tempo into this window
 # to fix the common half/double-time mistakes.
-TEMPO_MIN, TEMPO_MAX = 90.0, 125.0
+TEMPO_MIN, TEMPO_MAX = 60.0, 180.0  # only clear half/double-time misreads; hip-hop and drill keep their real tempo
 PHRASE_BARS = 8
 
 # Camelot wheel: (key, scale) -> code
@@ -236,7 +238,7 @@ def _db(x: np.ndarray) -> float:
     return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-9))
 
 
-def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarray) -> None:
+def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarray, found: list | None = None) -> None:
     """Energy signals and a genre guess, used to order songs in a set (stems mono, SR)."""
     import librosa
     hits = librosa.onset.onset_detect(y=drums, sr=SR, units="time", hop_length=256)
@@ -244,17 +246,32 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
     result["drum_density"] = round(len(hits) / max(beats, 1), 2)  # drum hits per beat
     result["drums_db"], result["bass_db"] = round(_db(drums), 1), round(_db(bass), 1)
 
-    tag = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=genre",
-                          "-of", "default=nw=1:nk=1", path], capture_output=True, text=True).stdout.strip()
-    if "piano" in tag.lower():
-        result["genre_guess"], result["genre_reason"] = "amapiano", f"file tag '{tag}'"
-    elif "afro" in tag.lower():
-        result["genre_guess"], result["genre_reason"] = "afrobeats", f"file tag '{tag}'"
-    elif 108 <= result["bpm"] <= 118 and result["bass_db"] - result["drums_db"] > -3.5:
-        # The log drum puts amapiano's bass level up with (or above) its drums.
-        result["genre_guess"], result["genre_reason"] = "amapiano", "heavy log-drum bass at amapiano tempo"
+    # Genre: the file's tag, else the online lookup (`found`, run while the stems
+    # were split), else a guess from the audio. Amapiano is "Dance" in the store,
+    # so its log-drum bass decides between amapiano and house.
+    tag, bpm = genre.file_tag(path), result["bpm"]
+    log_drum = 108 <= bpm <= 118 and result["bass_db"] - result["drums_db"] > -3.5
+    if genre.from_text(tag):
+        g, why = genre.from_text(tag), f"file tag '{tag}'"
+    elif found:
+        g, why = found[0], f"'{found[1]}' on Apple Music"
+        if g == "house" and log_drum:
+            g, why = "amapiano", why + ", with amapiano's log-drum bass"
+    elif log_drum:
+        g, why = "amapiano", "heavy log-drum bass at amapiano tempo"
+    elif not 90 <= bpm <= 130:
+        g, why = "hiphop", "tempo outside the Afrobeats range"
     else:
-        result["genre_guess"], result["genre_reason"] = "afrobeats", "lighter bass / Afrobeats tempo"
+        g, why = "afrobeats", "lighter bass / Afrobeats tempo"
+    result["genre_guess"], result["genre_reason"] = g, why
+
+    # A song beat-matching can't work on: a wobbly beat grid (live, rubato) or
+    # barely any drums. These get a plain crossfade instead of a stem blend.
+    # Drums and bass count together: stem splitting puts hip-hop's 808 kick in the bass.
+    beat_db = 10 * np.log10(10 ** (result["drums_db"] / 10) + 10 ** (result["bass_db"] / 10))
+    loose, drumless = result["beat_error_ms"] > 25, beat_db - result.get("lufs", beat_db) < -15
+    result["groove"] = not (loose or drumless)
+    result["groove_note"] = "loose tempo" if loose else "barely any drums" if drumless else None
 
 
 def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:

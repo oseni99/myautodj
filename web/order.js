@@ -8,6 +8,17 @@ window.SHAPES = {
   ama2afro: "Journey: Amapiano → Afrobeats",
 };
 
+// How song b's tempo best lines up with a's: straight, or b in half/double time
+// (a 75 BPM rap beat runs against a 150 BPM drill beat two-for-one).
+// `f`: b's tempo × f is what gets matched to a's.
+window.tempoMatch = (a, b) => [1, 0.5, 2]
+  .map(f => ({ f, gap: Math.abs(Math.log(b.analysis.bpm * f / a.analysis.bpm)) }))
+  .reduce((x, y) => y.gap < x.gap - 0.01 ? y : x);
+
+// Genres that mix well together share a family.
+window.GENRE_NAMES = { afrobeats: "Afrobeats", amapiano: "Amapiano", hiphop: "Hip-hop/rap", rnb: "R&B", dancehall: "Dancehall", house: "House", pop: "Pop", other: "Other" };
+window.GENRE_FAMILY = { afrobeats: "afro", dancehall: "afro", amapiano: "dance", house: "dance", hiphop: "urban", rnb: "urban", pop: "pop", other: "other" };
+
 window.planOrder = (() => {
   const BLEND_GAP = Math.log(1.174); // widest tempo gap a blend can cover (two 8% rides)
 
@@ -38,7 +49,7 @@ window.planOrder = (() => {
   }
 
   function stepCost(a, b, shape, E) {
-    const gap = Math.abs(Math.log(b.analysis.bpm / a.analysis.bpm));
+    const { gap, f } = tempoMatch(a, b);
     const tempo = gap / BLEND_GAP + (gap > BLEND_GAP ? 3 : 0); // a reset costs a lot
     const key = keyCost(a.analysis.camelot, b.analysis.camelot);
     const ea = E.get(a.id), eb = E.get(b.id), ga = genreOf(a), gb = genreOf(b);
@@ -52,8 +63,9 @@ window.planOrder = (() => {
       if (ga === to && gb === from) genre = 4; // never go back once the journey has crossed over
       if (ga === gb) energy = 2 * Math.max(0, ea - eb); // build within each genre
     }
-    if (ga !== gb && (shape === "build" || shape === "steady" || shape === "down")) genre = 0.3;
-    return { total: tempo + 0.8 * key + energy + genre, gap, key, blend: gap <= BLEND_GAP };
+    if (ga !== gb && (shape === "build" || shape === "steady" || shape === "down"))
+      genre = GENRE_FAMILY[ga] === GENRE_FAMILY[gb] ? 0.3 : 1; // a neighbouring genre is fine, a far one isn't
+    return { total: tempo + 0.8 * key + energy + genre, gap, f, key, blend: gap <= BLEND_GAP };
   }
 
   // Tempo range of a song that could blend with both a and b, to suggest adding.
@@ -99,7 +111,7 @@ window.planOrder = (() => {
       const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
       return {
         blend: c.blend,
-        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? "blend" : `echo-out (too far to blend${bridge(a, b)})`}` +
+        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? `blend${c.f === 1 ? "" : c.f < 1 ? " (half time)" : " (double time)"}` : `echo-out (too far to blend${bridge(a, b)})`}` +
           ` · ${keyWord(c.key)} (${a.analysis.camelot}→${b.analysis.camelot})` +
           ` · energy ${Math.abs(de) < 0.03 ? "level" : de > 0 ? "up" : "down"}` +
           (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),
