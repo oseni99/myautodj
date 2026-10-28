@@ -377,7 +377,7 @@
   try { $("shape").value = localStorage.getItem("shape") || "build"; } catch {}
   $("shape").onchange = () => { try { localStorage.setItem("shape", $("shape").value); } catch {} showSetlist(); };
   // Read when each transition is set up, so a change applies from the next one not yet lined up.
-  try { $("transition").value = localStorage.getItem("transition") || "swap"; } catch {}
+  try { $("transition").value = localStorage.getItem("transition") || "dj"; } catch {}
   $("transition").onchange = () => { try { localStorage.setItem("transition", $("transition").value); } catch {} };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
