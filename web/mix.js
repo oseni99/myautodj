@@ -45,6 +45,9 @@
     return ex;
   }
   const entryPoint = t => t.analysis.downbeats[0] ?? 0;
+  // After an echo-out the next song comes in on its own, so skip a quiet
+  // intro and drop in on the first full-energy phrase in its first minute.
+  const dropIn = t => t.analysis.phrases.find(p => p.energy >= 0.5 && p.start <= 64)?.start ?? entryPoint(t);
 
   // ---------- planning ----------
   // Work out every song's tempo curve up front, since each depends on its neighbours.
@@ -61,6 +64,7 @@
         // Too far apart to beat-match: no tempo rides (they'd only make both
         // songs sound off), just an echo-out into the next song at its own tempo.
         p[i].style = "reset";
+        p[i + 1].entry = dropIn(p[i + 1].t);
       }
     }
     p.forEach((s, i) => {
@@ -148,27 +152,29 @@
       fade(A, "other", k(8), k(12), 0);     // A's melody fades over B's beat
       fade(B, "vocals", k(12), k(12.5), 1); // B's singer only once A's is long gone
       A.srcs.forEach(src => src.stop(k(16) + 0.1));
-      return { A, B, style: "blend", tRide, tExit, end: k(16) };
+      return { A, B, style: "blend", tRide, tExit, tIn: tExit, end: k(16) };
     }
-    // Reset (echo-out): A's beat stops on the downbeat so two tempos never
-    // play together; its last bar of melody and vocals echoes away under a
-    // closing filter, and B starts clean at its own tempo two bars later.
-    const a = n => tExit + n * bar(s.t);
+    // Reset (echo-out): A's beat drops out on the downbeat (two tempos never
+    // play together) and its melody and vocals carry two beats alone while a
+    // filter closes. B drops in on its downbeat as A's last notes echo away.
+    const a = n => tExit + n * bar(s.t), tIn = a(0.5);
     fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
-    fade(A, "other", a(0), a(1), 0); fade(A, "vocals", a(0), a(1), 0);
+    fade(A, "other", tIn, a(0.75), 0); fade(A, "vocals", tIn, a(0.75), 0);
     A.filter.frequency.setValueAtTime(20000, a(0));
-    A.filter.frequency.exponentialRampToValueAtTime(800, a(2));
-    const echo = ctx.createDelay(2), feedback = ctx.createGain(), tone = ctx.createBiquadFilter(), send = ctx.createGain();
+    A.filter.frequency.exponentialRampToValueAtTime(3000, tIn);
+    const echo = ctx.createDelay(2), feedback = ctx.createGain(), tone = ctx.createBiquadFilter(),
+      thin = ctx.createBiquadFilter(), send = ctx.createGain(), out = ctx.createGain();
     echo.delayTime.value = 0.75 * 60 / s.t.analysis.bpm;  // dotted-eighth echo, on A's beat
-    feedback.gain.value = 0.55; tone.type = "lowpass"; tone.frequency.value = 2500;
+    feedback.gain.value = 0.6; tone.type = "lowpass"; tone.frequency.value = 2500;
+    thin.type = "highpass"; thin.frequency.value = 300; out.gain.value = 0.7; // keep the tail off B's low end
     send.gain.setValueAtTime(0, ctx.currentTime);
-    send.gain.setValueAtTime(0.9, a(0)); send.gain.linearRampToValueAtTime(0, a(1));
+    send.gain.setValueAtTime(0, a(0)); send.gain.linearRampToValueAtTime(0.9, tIn);
     A.filter.connect(send).connect(echo).connect(tone).connect(feedback).connect(echo);
-    tone.connect(master);
-    timers.push(setTimeout(() => { send.disconnect(); tone.disconnect(); }, (a(8) - ctx.currentTime) * 1000));
-    A.srcs.forEach(src => src.stop(a(2) + 0.1));
-    const B = startDeck(Bs, clipB, a(2), Bs.entry, 1);
-    return { A, B, style: "reset", tRide: tExit - 4 * bar(s.t), tExit, end: a(2) + 0.2 };
+    tone.connect(thin).connect(out).connect(master);
+    timers.push(setTimeout(() => { send.disconnect(); out.disconnect(); }, (a(8) - ctx.currentTime) * 1000));
+    A.srcs.forEach(src => src.stop(a(1)));
+    const B = startDeck(Bs, clipB, tIn, Bs.entry, 1);
+    return { A, B, style: "reset", tRide: tExit - 4 * bar(s.t), tExit, tIn, end: a(1) + 0.1 };
   }
 
   const bpmAt = (d, now) => d.t.analysis.bpm * rateAt(d.s, posAt(d, now));
@@ -176,8 +182,8 @@
   function stageText(m, now) {
     const A = name(m.A.t), B = name(m.B.t), target = (m.A.t.analysis.bpm * m.A.s.rout).toFixed(1);
     if (m.style === "reset") return now < m.tExit
-      ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will stop on the downbeat and echo out.`
-      : `Echo-out: ${A} echoing away, ${B} starting at its own tempo.`;
+      ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will drop its beat for two beats and echo out as ${B} drops in.`
+      : `Echo-out: ${A} echoing away, ${B} dropping in at its own tempo.`;
     if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ${B} will start at the same tempo.`;
     const n = Math.floor((now - m.tExit) / (240 / m.A.s.meet));
     const what = n < 4 ? `${B}'s melody creeping in over ${A}'s beat.`

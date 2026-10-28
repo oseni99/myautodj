@@ -164,21 +164,21 @@
     const st = window.mixState(), now = ctx.currentTime;
     bus.gain.value = settings.on ? 1 : 0;
     if (!settings.on || !st.running || !st.current) { scheduledTo = now; lastDeck = null; return; }
-    const lead = time => st.next && time >= st.next.tExit ? st.next.B : st.current;
+    const lead = time => st.next && time >= st.next.tIn ? st.next.B : st.current;
     if (lead(now) !== lastDeck && lastDeck !== st.current) scheduledTo = now; // mix restarted or skipped
     lastDeck = lead(now);
     const from = Math.max(scheduledTo, now), to = now + LOOKAHEAD;
-    // The two songs' grids meet at the exit downbeat, so split the window there.
-    const cut = st.next && from < st.next.tExit && st.next.tExit < to ? st.next.tExit : null;
+    // The next song's grid takes over on its first downbeat, so split the window there.
+    const cut = st.next && from < st.next.tIn && st.next.tIn < to ? st.next.tIn : null;
     if (cut) { scheduleSteps(st, st.current, from, cut); scheduleSteps(st, st.next.B, cut, to); }
     else scheduleSteps(st, lead(from), from, to);
     scheduledTo = to;
 
-    // A riser into each groove swap (bar 9 of a blend) or into a reset.
+    // A riser into each groove swap (bar 9 of a blend) or into the drop after an echo-out.
     const m = st.next;
     if (m && !risers.has(m) && settings.amount >= 20) {
       const bar = m.style === "blend" ? 240 / m.A.s.meet : 240 / (m.A.t.analysis.bpm * m.A.s.rout);
-      const hit = m.style === "blend" ? m.tExit + 8 * bar : m.tExit;
+      const hit = m.style === "blend" ? m.tExit + 8 * bar : m.tIn;
       if (hit - 4 * bar > now) { riser(hit - 4 * bar, hit, 0.5 + settings.amount / 200); risers.add(m); }
     }
   }, 25);
