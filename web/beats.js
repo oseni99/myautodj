@@ -14,6 +14,11 @@
   })();
   const bus = ctx.createGain();
   bus.connect(window.mixMaster);
+  // A beat bridge has its own output, so it plays even with the beat layer off.
+  const bridgeBus = ctx.createGain();
+  bridgeBus.gain.value = 2; // alone, the kit needs ~6 dB more to sit level with the songs either side
+  bridgeBus.connect(window.mixMaster);
+  let out = bus; // where new sounds go
 
   // A gain envelope: quick attack, exponential decay. Returns the gain node.
   function env(t, v, decay, attack = 0.002) {
@@ -21,7 +26,7 @@
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(Math.max(v, 0.0002), t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
-    g.connect(bus);
+    g.connect(out);
     return g;
   }
   function osc(type, t, f0, f1, glide, dur, out) {
@@ -64,7 +69,7 @@
 
   // Rising noise sweep from t0 to t1, then an impact on t1 (the groove swap).
   function riser(t0, t1, v) {
-    const g = ctx.createGain(); g.connect(bus);
+    const g = ctx.createGain(); g.connect(out);
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35 * v, t1 - 0.02);
     g.gain.linearRampToValueAtTime(0, t1);
     const f = hiss(t0, t1 - t0, g, "bandpass", 400, 3);
@@ -214,6 +219,31 @@
     if (window.beatLog.length > 400) window.beatLog.splice(0, 200);
   }
 
+  // ---------- beat bridge ----------
+  // Drums alone between two songs too far apart in tempo to blend: `bars` bars in
+  // the incoming song's kit, plus a kick, gliding from bpm0 to bpm1, with a fill and
+  // riser into the next song. Returns the downbeat the song drops in on, and a
+  // stop() that silences the bridge (it's scheduled ahead, so Stop/Skip need it).
+  const KICK = { hiphop: { 0: 1, 7: .6, 10: .8 }, rnb: { 0: 1, 7: .6, 10: .8 } }, FOUR = { 0: 1, 4: .9, 8: 1, 12: .9 };
+  window.playBridge = (t0, bpm0, bpm1, bars, song) => {
+    const genre = genreOf(song), kit = KITS[genre] ?? KITS.afrobeats, kick = KICK[genre] ?? FOUR, f = rootHz(song.analysis.key);
+    const beats = 4 * bars, times = [t0];
+    for (let i = 0; i < beats; i++) times.push(times[i] + 60 / (bpm0 + (bpm1 - bpm0) * (i + 0.5) / beats));
+    const g = ctx.createGain(); g.connect(bridgeBus);
+    out = g;
+    for (let k = 0; k < 4 * beats; k++) {
+      const b = Math.floor(k / 4), t = times[b] + (k % 4) / 4 * (times[b + 1] - times[b]), step = k % 16;
+      const fill = b >= beats - 4 && kit.fill?.hits[step]; // last bar
+      if (kick[step]) SOUNDS.kick(t, kick[step]);
+      for (const p of kit.parts)
+        if (p.hits[step] != null && !(fill && p.sound !== "shaker")) SOUNDS[p.sound](t, p.hits[step] * 0.8, f * (p.notes?.[step] ?? 1));
+      if (fill) SOUNDS[fill](t, 0.7, f);
+    }
+    riser(times[beats - 4], times[beats], 0.7);
+    out = bus;
+    return { tIn: times[beats], stop: () => g.disconnect() };
+  };
+
   setInterval(() => {
     const st = window.mixState(), now = ctx.currentTime;
     bus.gain.value = settings.on ? 1 : 0;
@@ -224,13 +254,15 @@
     const from = Math.max(scheduledTo, now), to = now + LOOKAHEAD;
     // The next song's grid takes over on its first downbeat, so split the window there.
     const cut = st.next && from < st.next.tIn && st.next.tIn < to ? st.next.tIn : null;
-    if (cut) { scheduleSteps(st, st.current, from, cut); scheduleSteps(st, st.next.B, cut, to); }
+    const stopA = st.next?.bridge ? st.next.tExit : Infinity; // a beat bridge plays its own drums in between
+    if (cut) { scheduleSteps(st, st.current, from, Math.min(cut, stopA)); scheduleSteps(st, st.next.B, cut, to); }
+    else if (lead(from) === st.current) scheduleSteps(st, st.current, from, Math.min(to, stopA));
     else scheduleSteps(st, lead(from), from, to);
     scheduledTo = to;
 
     // A riser into each groove swap (bar 9 of a blend) or into the drop after an echo-out.
     const m = st.next;
-    if (m && !risers.has(m) && settings.amount >= 20) {
+    if (m && !m.bridge && !risers.has(m) && settings.amount >= 20) {
       const bar = m.style === "blend" ? 240 / m.A.s.meet : 240 / (m.A.t.analysis.bpm * m.A.s.rout);
       const hit = m.style === "blend" ? m.tSwap : m.tIn;
       if (hit - 4 * bar > now) { riser(hit - 4 * bar, hit, 0.5 + settings.amount / 200); risers.add(m); }

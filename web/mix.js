@@ -261,24 +261,27 @@
     // Reset (echo-out): A's beat drops out on the downbeat (two tempos never
     // play together) and its melody and vocals carry two beats alone while a
     // filter closes. B drops in on its downbeat as A's last notes echo away.
-    const a = n => tExit + n * bar(s.t), tIn = a(0.5);
+    // With a beat bridge, drums carry the tempo from A's to B's over 4 bars first.
+    const bridge = $("bigJump").value === "bridge";
+    const br = bridge && playBridge(tExit, s.t.analysis.bpm, Bs.t.analysis.bpm, 4, Bs.t);
+    const a = n => tExit + n * bar(s.t), tIn = br ? br.tIn : a(0.5);
     fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
-    fade(A, "other", tIn, a(0.75), 0); fade(A, "vocals", tIn, a(0.75), 0);
+    fade(A, "other", a(0.5), a(0.75), 0); fade(A, "vocals", a(0.5), a(0.75), 0);
     A.filter.frequency.setValueAtTime(20000, a(0));
-    A.filter.frequency.exponentialRampToValueAtTime(3000, tIn);
+    A.filter.frequency.exponentialRampToValueAtTime(3000, a(0.5));
     const echo = ctx.createDelay(2), feedback = ctx.createGain(), tone = ctx.createBiquadFilter(),
       thin = ctx.createBiquadFilter(), send = ctx.createGain(), out = ctx.createGain();
     echo.delayTime.value = 0.75 * 60 / s.t.analysis.bpm;  // dotted-eighth echo, on A's beat
     feedback.gain.value = 0.6; tone.type = "lowpass"; tone.frequency.value = 2500;
     thin.type = "highpass"; thin.frequency.value = 300; out.gain.value = 0.7; // keep the tail off B's low end
     send.gain.setValueAtTime(0, ctx.currentTime);
-    send.gain.setValueAtTime(0, a(0)); send.gain.linearRampToValueAtTime(0.9, tIn);
+    send.gain.setValueAtTime(0, a(0)); send.gain.linearRampToValueAtTime(0.9, a(0.5));
     A.filter.connect(send).connect(echo).connect(tone).connect(feedback).connect(echo);
     tone.connect(thin).connect(out).connect(master);
     at(a(8), () => { send.disconnect(); out.disconnect(); });
     A.srcs.forEach(src => src.stop(a(1)));
     const B = startDeck(Bs, clipB, tIn, Bs.entry, 1);
-    return { A, B, style: "reset", tRide: tExit - 4 * bar(s.t), tExit, tIn, end: a(1) + 0.1 };
+    return { A, B, style: "reset", bridge, stopBridge: br?.stop, tRide: tExit - 4 * bar(s.t), tExit, tIn, end: Math.max(a(1), tIn) + 0.1 };
   }
 
   const bpmAt = (d, now) => d.t.analysis.bpm * rateAt(d.s, posAt(d, now));
@@ -289,6 +292,10 @@
       const why = [m.A.t, m.B.t].map(t => t.analysis.groove_note && `${name(t)} has ${t.analysis.groove_note}`).filter(Boolean).join(", ");
       return now < m.tExit ? `Crossfade coming (${why}, so no beat-matching).` : `Crossfade: ${A} fading out, ${B} coming up.`;
     }
+    const bpms = `${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM`;
+    if (m.bridge) return now < m.tExit
+      ? `Beat bridge coming: ${bpms} is too big a jump to blend, so drums will carry the tempo across 4 bars and ${B} drops in on top.`
+      : now < m.tIn ? `Beat bridge: drums ${m.B.t.analysis.bpm > m.A.t.analysis.bpm ? "speeding up" : "slowing down"} across ${bpms}. ${B} drops in on the next downbeat.` : `${B} dropped in at its own tempo.`;
     if (m.style === "reset") return now < m.tExit
       ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will drop its beat for two beats and echo out as ${B} drops in.`
       : `Echo-out: ${A} echoing away, ${B} dropping in at its own tempo.`;
@@ -402,6 +409,7 @@
     running = false;
     timers = [];
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
+    next?.stopBridge?.();
     decks = []; current = next = null;
     setPaused(false);
     $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = true;
@@ -414,6 +422,8 @@
   // Read when each transition is set up, so a change applies from the next one not yet lined up.
   try { $("transition").value = localStorage.getItem("transition") || "dj"; } catch {}
   $("transition").onchange = () => { try { localStorage.setItem("transition", $("transition").value); } catch {} };
+  try { $("bigJump").value = localStorage.getItem("bigJump") || "echo"; } catch {}
+  $("bigJump").onchange = () => { try { localStorage.setItem("bigJump", $("bigJump").value); } catch {} };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
   let setlist = { order: [], steps: [] }, setlistKey = "", songsKey = "";
