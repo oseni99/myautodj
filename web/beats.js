@@ -45,6 +45,9 @@
     congaHi: (t, v) => osc("sine", t, 390, 260, 0.02, 0.25, env(t, v * 0.55, 0.18)),
     congaLo: (t, v) => osc("sine", t, 270, 180, 0.02, 0.3, env(t, v * 0.6, 0.22)),
     hat: (t, v) => hiss(t, 0.05, env(t, v * 0.3, 0.03, 0.002), "highpass", 9000, 0.7),
+    openHat: (t, v) => hiss(t, 0.3, env(t, v * 0.25, 0.22, 0.002), "highpass", 8000, 0.7),
+    snap: (t, v) => hiss(t, 0.03, env(t, v * 0.55, 0.02, 0.001), "bandpass", 2600, 3),
+    tamb: (t, v) => { hiss(t, 0.12, env(t, v * 0.3, 0.09, 0.003), "bandpass", 9000, 1.5); osc("sine", t, 6500, 6500, 0, 0.06, env(t, v * 0.06, 0.05)); },
     clap: (t, v) => { for (const d of [0, 0.011, 0.023]) hiss(t + d, 0.05, env(t + d, v * 0.5, d === 0.023 ? 0.14 : 0.01), "bandpass", 1400, 1.2); },
     // Talking drum: a pitch bend up (squeeze) or down (release).
     talkUp: (t, v) => osc("triangle", t, 140, 230, 0.12, 0.3, env(t, v * 0.5, 0.25)),
@@ -106,9 +109,45 @@
       // Hi-hat roll into the next phrase
       fill: { min: 80, hits: { 8: "hat", 9: "hat", 10: "hat", 11: "hat", 12: "hat", 13: "hat", 14: "hat", 15: "hat" } },
     },
+    rnb: {
+      swing: 0.15,
+      parts: [
+        { sound: "hat", min: 0, hits: { 0: .45, 2: .3, 4: .4, 6: .3, 8: .45, 10: .3, 12: .4, 14: .3 } },
+        { sound: "snap", min: 35, hits: { 4: .6, 12: .6 } }, // finger snaps on 2 and 4
+        { sound: "rim", min: 60, hits: { 11: .25 } },
+      ],
+      fill: { min: 80, hits: { 10: "rim", 13: "rim", 14: "snap" } },
+    },
+    dancehall: {
+      swing: 0.05,
+      parts: [
+        { sound: "shaker", min: 0, hits: { 0: .45, 1: .3, 2: .6, 3: .4, 4: .45, 5: .3, 6: .6, 7: .4, 8: .45, 9: .3, 10: .6, 11: .4, 12: .45, 13: .3, 14: .6, 15: .4 } },
+        { sound: "rim", min: 35, hits: { 0: .7, 3: .8, 6: .7, 10: .8, 12: .6 } }, // the 3-3-2 dembow figure
+        { sound: "clap", min: 35, hits: { 4: .5, 12: .6 } },
+        { sound: "congaLo", min: 60, hits: { 7: .6, 15: .5 } },
+      ],
+      fill: { min: 80, hits: { 8: "rim", 10: "rim", 11: "rim", 12: "clap", 14: "rim", 15: "clap" } },
+    },
+    house: {
+      swing: 0,
+      parts: [
+        { sound: "openHat", min: 0, hits: { 2: .6, 6: .6, 10: .6, 14: .6 } }, // off-beat hats; the song brings the kick
+        { sound: "clap", min: 35, hits: { 4: .6, 12: .6 } },
+        { sound: "shaker", min: 60, hits: { 0: .35, 1: .2, 2: .5, 3: .2, 4: .35, 5: .2, 6: .5, 7: .2, 8: .35, 9: .2, 10: .5, 11: .2, 12: .35, 13: .2, 14: .5, 15: .2 } },
+      ],
+      // Clap build into the next phrase
+      fill: { min: 80, hits: { 8: "clap", 10: "clap", 12: "clap", 13: "clap", 14: "clap", 15: "clap" } },
+    },
+    pop: {
+      swing: 0,
+      parts: [
+        { sound: "tamb", min: 0, hits: { 0: .4, 2: .35, 4: .7, 6: .35, 8: .4, 10: .35, 12: .7, 14: .35 } },
+        { sound: "clap", min: 35, hits: { 4: .6, 12: .6 } },
+        { sound: "shaker", min: 60, hits: { 0: .35, 1: .2, 2: .5, 3: .2, 4: .35, 5: .2, 6: .5, 7: .2, 8: .35, 9: .2, 10: .5, 11: .2, 12: .35, 13: .2, 14: .5, 15: .2 } },
+      ],
+      fill: { min: 80, hits: { 12: "clap", 13: "clap", 14: "tamb", 15: "tamb" } },
+    },
   };
-  // Kit per genre; genres without a matching kit get no beat layer in "auto".
-  const KIT_FOR = { afrobeats: "afrobeats", dancehall: "afrobeats", amapiano: "amapiano", hiphop: "hiphop", rnb: "hiphop" };
 
   const NOTES = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
   // Root note of the song's key, placed between 41 and 82 Hz for the log drum.
@@ -134,7 +173,7 @@
   const risers = new WeakSet();
   window.beatLog = []; // recent [clockTime, sound] pairs, for checking timing
 
-  const kitFor = d => KITS[settings.kit === "auto" ? KIT_FOR[genreOf(d.t)] : settings.kit];
+  const kitFor = d => KITS[settings.kit === "auto" ? genreOf(d.t) : settings.kit];
 
   // Song position of 16th step k, read from the stored beat grid (not rebuilt
   // from the rounded tempo, which drifts a few ms by the end of a song).

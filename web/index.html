@@ -52,9 +52,9 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
   &nbsp; <label>Transition <select id="transition"><option value="dj">DJ blend (grooves overlap, bass swaps on bar 9)</option><option value="swap">Stem swap (groove switches on bar 9)</option></select></label>
   <div>
     <label><input type="checkbox" id="beatsOn"> Beat layer</label>
-    &nbsp; <label>Kit <select id="beatKit"><option value="auto">Auto (by genre)</option><option value="afrobeats">Afrobeats</option><option value="amapiano">Amapiano</option><option value="hiphop">Hip-hop</option></select></label>
+    &nbsp; <label>Kit <select id="beatKit"><option value="auto">Auto (by genre)</option><option value="afrobeats">Afrobeats</option><option value="amapiano">Amapiano</option><option value="hiphop">Hip-hop</option><option value="rnb">R&amp;B</option><option value="dancehall">Dancehall</option><option value="house">House</option><option value="pop">Pop</option></select></label>
     &nbsp; <label>Intensity <input type="range" id="beatAmt" min="0" max="100" value="50" style="width:140px; vertical-align:middle"></label>
-    <span class="muted">shaker → + rim/clap at 35 → + congas/log drum at 60 → + fills at 80</span>
+    <span class="muted">each kit adds parts at 35 and 60 → + fills at 80</span>
   </div>
   <p id="mixNow" class="big">Tick the songs you want below, pick a set shape, then press Play mix.</p>
   <p id="mixStep" class="muted"></p>
