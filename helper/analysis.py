@@ -1,0 +1,205 @@
+"""Song analysis: tempo, beat grid, downbeats, key, energy and 8-bar phrases."""
+from pathlib import Path
+
+import numpy as np
+import essentia.standard as es
+
+SR = 44100
+# Afrobeats ~95-110, amapiano ~110-115. Fold detected tempo into this window
+# to fix the common half/double-time mistakes.
+TEMPO_MIN, TEMPO_MAX = 90.0, 125.0
+PHRASE_BARS = 8
+
+# Camelot wheel: (key, scale) -> code
+_MAJOR = ["B", "F#", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E"]
+_MINOR = ["G#", "D#", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"]
+_ALIASES = {"Gb": "F#", "C#": "Db", "G#": "Ab", "D#": "Eb", "A#": "Bb",
+            "Ab": "G#", "Eb": "D#", "Db": "C#"}
+
+
+def camelot(key: str, scale: str) -> str:
+    table, suffix = (_MAJOR, "B") if scale == "major" else (_MINOR, "A")
+    for k in (key, _ALIASES.get(key, key)):
+        if k in table:
+            return f"{table.index(k) + 1}{suffix}"
+    return "?"
+
+
+def _fold_tempo(bpm: float, beats: np.ndarray):
+    """Halve/double tempo into range, adjusting the beat list to match."""
+    note = None
+    while bpm > TEMPO_MAX:
+        bpm /= 2
+        beats = beats[::2]
+        note = "halved (read as double time)"
+    while bpm < TEMPO_MIN:
+        bpm *= 2
+        mids = (beats[:-1] + beats[1:]) / 2
+        beats = np.sort(np.concatenate([beats, mids]))
+        note = "doubled (read as half time)"
+    return bpm, beats, note
+
+
+def _downbeat_phase(audio: np.ndarray, beats: np.ndarray) -> int:
+    """Guess which of every 4 beats is the '1' by where the low end hits hardest."""
+    lp = es.LowPass(cutoffFrequency=150)(audio)
+    win = int(0.05 * SR)
+    strength = np.array([
+        np.sqrt(np.mean(lp[int(b * SR):int(b * SR) + win] ** 2)) if int(b * SR) + win < len(lp) else 0
+        for b in beats
+    ])
+    scores = [strength[p::4].mean() if len(strength[p::4]) else 0 for p in range(4)]
+    return int(np.argmax(scores))
+
+
+_tracker = None
+
+
+def _beat_tracker():
+    global _tracker
+    if _tracker is None:
+        import torch
+        from beat_this.inference import Audio2Beats
+        device = "mps" if torch.backends.mps.is_available() else "cpu"
+        # A manually downloaded model in helper/models/ wins over the auto-download.
+        local = Path(__file__).parent / "models" / "final0.ckpt"
+        ckpt = str(local) if local.exists() else "final0"
+        _tracker = Audio2Beats(checkpoint_path=ckpt, device=device, dbn=False)
+    return _tracker
+
+
+def _fit_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float):
+    """Fit a steady 4/4 grid to the tracker's beats and bar starts.
+
+    Afrobeats and amapiano are produced to a click, so a fixed grid is more
+    useful for mixing than the tracker's slightly jittery raw beats.
+    Returns (bpm, grid beats, grid downbeats, fit error in ms).
+    """
+    # Find the beat length (within 3% of the median gap) and offset whose grid
+    # the beats line up with most tightly, measured as phase concentration.
+    med = float(np.median(np.diff(beats)))
+    best = (-1.0, med, 0.0)
+    for beat_len in np.linspace(med * 0.97, med * 1.03, 1201):
+        z = np.exp(2j * np.pi * beats / beat_len).mean()
+        if abs(z) > best[0]:
+            best = (abs(z), beat_len, np.angle(z) / (2 * np.pi) * beat_len)
+    _, beat_len, b0 = best
+    resid = (beats - b0 + beat_len / 2) % beat_len - beat_len / 2
+    err_ms = float(np.median(np.abs(resid)) * 1000)
+    # Which of every 4 grid beats is the "1": the one most bar starts land on
+    db_idx = np.round((downbeats - b0) / beat_len).astype(int) % 4
+    phase = int(np.bincount(db_idx, minlength=4).argmax()) if len(downbeats) else 0
+    first = b0 - np.floor(b0 / beat_len) * beat_len
+    grid = np.arange(first, duration, beat_len)
+    gidx = np.round((grid - b0) / beat_len).astype(int)
+    return 60.0 / beat_len, grid, grid[gidx % 4 == phase], err_ms
+
+
+def analyse(path: str) -> dict:
+    audio = es.MonoLoader(filename=path, sampleRate=SR)()
+    duration = len(audio) / SR
+
+    try:
+        raw_beats, raw_down = _beat_tracker()(audio, SR)
+        tracker = "Beat This"
+    except ValueError:  # model download unavailable: fall back to Essentia
+        _, raw_beats, _, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
+        raw_beats = np.asarray(raw_beats, dtype=float)
+        raw_down = raw_beats[_downbeat_phase(audio, raw_beats)::4]
+        tracker = "Essentia (fallback)"
+    bpm, beats, downbeats, grid_err = _fit_grid(np.asarray(raw_beats), np.asarray(raw_down), duration)
+    raw_bpm = bpm
+    bpm, beats, tempo_note = _fold_tempo(bpm, beats)
+    if tempo_note and tempo_note.startswith("halved"):
+        downbeats = downbeats[::2]
+    # Grid fit error stands in for confidence: under ~15 ms means a steady, well-tracked beat
+    confidence = grid_err
+
+    key, scale, key_strength = es.KeyExtractor(profileType="edma")(audio)
+
+    # Energy per bar (RMS), normalised 0..1
+    bar_energy = []
+    for i in range(len(downbeats) - 1):
+        seg = audio[int(downbeats[i] * SR):int(downbeats[i + 1] * SR)]
+        bar_energy.append(float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0)
+    e = np.array(bar_energy) if bar_energy else np.zeros(1)
+    e = (e - e.min()) / (e.max() - e.min() + 1e-9)
+
+    phrases = []
+    for i in range(0, len(downbeats) - 1, PHRASE_BARS):
+        end_i = min(i + PHRASE_BARS, len(downbeats) - 1)
+        phrases.append({
+            "start": round(float(downbeats[i]), 3),
+            "end": round(float(downbeats[end_i]), 3),
+            "energy": round(float(e[i:end_i].mean()), 3),
+        })
+
+    return {
+        "duration": round(duration, 2),
+        "bpm": round(bpm, 2),
+        "raw_bpm": round(raw_bpm, 2),
+        "tempo_note": tempo_note,
+        "beat_error_ms": round(float(confidence), 1),
+        "beat_tracker": tracker,
+        "beats": [round(float(b), 3) for b in beats],
+        "downbeats": [round(float(b), 3) for b in downbeats],
+        "key": f"{key} {scale}",
+        "camelot": camelot(key, scale),
+        "key_strength": round(float(key_strength), 2),
+        "bar_energy": [round(float(x), 3) for x in e],
+        "phrases": phrases,
+    }
+
+
+def refine_grid(result: dict, drums: np.ndarray) -> None:
+    """Nudge the beat grid onto the drum hits, using the drum stem (mono, SR).
+
+    Afrobeats drums are syncopated, so instead of the beat we line up the
+    16th-note grid: wherever the hits fall in the bar, they sit on 16ths.
+    """
+    import librosa
+    hop = 64
+    onset = np.clip(librosa.onset.onset_strength(y=drums, sr=SR, hop_length=hop), 0, None)
+    t = np.arange(len(onset)) * hop / SR
+    beat = 60.0 / result["bpm"]
+    sixteenth = beat / 4
+    z = np.sum(onset * np.exp(2j * np.pi * (t - result["beats"][0]) / sixteenth))
+    shift = float(np.angle(z) / (2 * np.pi) * sixteenth)
+    result["grid_shift_ms"] = round(shift * 1000, 1)
+    move = lambda xs: [round(x + shift, 3) for x in xs]
+    result["beats"], result["downbeats"] = move(result["beats"]), move(result["downbeats"])
+    for p in result["phrases"]:
+        p["start"], p["end"] = round(p["start"] + shift, 3), round(p["end"] + shift, 3)
+
+
+def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:
+    """Mark how much singing is in each phrase, from the vocal stem (mono, SR)."""
+    rms_all = float(np.sqrt(np.mean(vocals ** 2))) + 1e-9
+    for p in result["phrases"]:
+        seg = vocals[int(p["start"] * SR):int(p["end"] * SR)]
+        level = float(np.sqrt(np.mean(seg ** 2))) / rms_all if len(seg) else 0.0
+        p["vocals"] = round(min(level, 2.0) / 2.0, 3)
+
+
+def suggest_exit(result: dict, cap: float = 240.0, blend_bars: int = 16) -> dict | None:
+    """Pick where to start mixing out so the blend finishes by the cap.
+
+    Prefers a phrase boundary right after a high-energy, vocal-heavy phrase
+    (the hook has played) and before a quieter-vocal phrase (no lyric cut-off).
+    """
+    bar = 4 * 60.0 / result["bpm"]
+    latest_start = cap - blend_bars * bar
+    if result["duration"] <= cap:
+        return {"time": None, "reason": "song is under the cap; mix at its outro"}
+    phrases = result["phrases"]
+    best, best_score = None, -1e9
+    for prev, nxt in zip(phrases, phrases[1:]):
+        t = nxt["start"]
+        if t < 120 or t > latest_start:
+            continue
+        score = prev["energy"] + prev.get("vocals", 0) - 1.5 * nxt.get("vocals", 0) + t / cap * 0.3
+        if score > best_score:
+            best, best_score = t, score
+    if best is None:
+        return {"time": round(latest_start, 2), "reason": "no good phrase found; latest safe point"}
+    return {"time": round(best, 2), "reason": "after a hook, before the next vocal line"}

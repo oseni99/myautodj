@@ -1,0 +1,14 @@
+# Python environment (rebuild with: uv venv --python 3.11 helper/.venv && VIRTUAL_ENV=helper/.venv uv pip install -r helper/requirements.txt)
+helper/.venv/
+__pycache__/
+
+# Your songs, their stems and key-locked renders (large, and copyrighted music)
+helper/data/
+
+# Downloaded beat-tracker model
+helper/models/
+
+# Generated test audio
+test-audio/
+
+.DS_Store

@@ -1,0 +1,274 @@
+// Auto-mix: plays the ticked songs in tempo order and blends each into the
+// next with a stem transition. Uses ctx, tracks, STEMS, fmt, esc and excluded from index.html.
+//
+// Tempo rides: each song's stems are rendered by the helper along a tempo
+// curve with key lock (pitch unchanged). The outgoing song eases toward a
+// shared tempo over RIDE_BARS before the blend; the incoming song starts at
+// that tempo and settles back to its own over SETTLE_BARS.
+(() => {
+  const BLEND_BARS = 16;   // length of the stem blend
+  const RIDE_BARS = 32;    // bars the outgoing song takes to ease to the shared tempo
+  const SETTLE_BARS = 32;  // bars the incoming song takes to drift back to its own tempo
+  const MAX_STRETCH = 0.08; // each song may be sped up/slowed by at most this much
+  // Both songs meet at a tempo in between, so a blend covers gaps up to ~17%.
+  const MAX_GAP = (1 + MAX_STRETCH) / (1 - MAX_STRETCH) - 1;
+
+  const master = ctx.createDynamicsCompressor(); // stops two songs together from clipping
+  master.threshold.value = -6; master.ratio.value = 8;
+  master.connect(ctx.destination);
+
+  const cache = new Map();
+  let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false;
+
+  const $ = id => document.getElementById(id);
+  const bar = t => 240 / t.analysis.bpm;
+  const name = t => t.title.replace(/\.[^.]+$/, "").replace(/\(.*?\)/g, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+
+  // Linear interpolation over [x, y] pairs sorted by x.
+  function interp(k, x) {
+    if (x <= k[0][0]) return k[0][1];
+    for (let i = 1; i < k.length; i++)
+      if (x < k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (x - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
+    return k[k.length - 1][1];
+  }
+
+  // Where to start mixing out: the analysed exit, kept inside the stem window.
+  function exitPoint(t) {
+    const a = t.analysis, need = BLEND_BARS * bar(t);
+    const limit = Math.min(a.duration, t.stem_seconds) - 1;
+    let ex = a.exit?.time;
+    if (ex == null || ex + need > limit) {
+      const fits = a.phrases.map(p => p.start).filter(s => s > 30 && s + need <= limit);
+      ex = fits.length ? fits[fits.length - 1] : Math.max(0, limit - need);
+    }
+    return ex;
+  }
+  const entryPoint = t => t.analysis.downbeats[0] ?? 0;
+
+  // ---------- planning ----------
+  // Work out every song's tempo curve up front, since each depends on its neighbours.
+  function makePlan(order) {
+    const p = order.map(t => ({ t, entry: entryPoint(t), rin: 1, rout: 1 }));
+    for (let i = 0; i + 1 < p.length; i++) {
+      const bpmA = p[i].t.analysis.bpm, bpmB = p[i + 1].t.analysis.bpm;
+      if (Math.abs(bpmB / bpmA - 1) <= MAX_GAP) {
+        // Meet in the middle so neither song moves more than half the gap.
+        const meet = Math.sqrt(bpmA * bpmB);
+        Object.assign(p[i], { style: "blend", meet, rout: meet / bpmA });
+        p[i + 1].rin = meet / bpmB;
+      } else {
+        // Too far apart to beat-match: still ride both as far as allowed
+        // so the jump is smaller, then reset.
+        const up = bpmB > bpmA;
+        Object.assign(p[i], { style: "reset", rout: up ? 1 + MAX_STRETCH : 1 - MAX_STRETCH });
+        p[i + 1].rin = up ? 1 - MAX_STRETCH : 1 + MAX_STRETCH;
+      }
+    }
+    p.forEach((s, i) => {
+      const b = bar(s.t), last = i === p.length - 1;
+      s.inEnd = s.entry + (i > 0 ? BLEND_BARS * b : 0);
+      s.settleEnd = s.rin === 1 ? s.inEnd : s.inEnd + SETTLE_BARS * b;
+      if (last) {
+        s.end = Math.min(s.t.analysis.duration, s.t.stem_seconds);
+        s.settleEnd = Math.min(s.settleEnd, s.end);
+        s.curve = [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.end, 1]];
+      } else {
+        s.exit = Math.max(exitPoint(s.t), s.inEnd + 8 * b);
+        s.rideStart = Math.max(s.exit - RIDE_BARS * b, s.settleEnd);
+        s.end = s.exit + (s.style === "blend" ? BLEND_BARS : 4) * b;
+        // A short song may still be settling when its ride starts: go straight from rin to rout.
+        s.curve = s.rideStart > s.settleEnd
+          ? [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.rideStart, 1], [s.exit, s.rout], [s.end, s.rout]]
+          : [[s.entry, s.rin], [s.inEnd, s.rin], [s.exit, s.rout], [s.end, s.rout]];
+      }
+      s.curve = s.curve.filter((k, j, all) => j === 0 || k[0] > all[j - 1][0]);
+    });
+    return p;
+  }
+  const rateAt = (s, pos) => interp(s.curve, pos);
+
+  // Stems for a planned song: originals if its tempo never moves, otherwise
+  // a key-locked render from the helper. `map` pairs buffer time with song position.
+  function loadClip(s) {
+    if (!cache.has(s.t.id)) cache.set(s.t.id, (async () => {
+      let urls = s.t.stems, map = [[0, 0], [s.t.stem_seconds, s.t.stem_seconds]];
+      if (s.curve.some(k => k[1] !== 1)) {
+        const r = await (await fetch(`/api/tracks/${s.t.id}/render`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ start: s.entry, end: s.end, curve: s.curve }),
+        })).json();
+        urls = r.stems; map = r.map;
+      }
+      const bufs = await Promise.all(STEMS.map(async st => ctx.decodeAudioData(await (await fetch(urls[st])).arrayBuffer())));
+      return { bufs: Object.fromEntries(STEMS.map((st, i) => [st, bufs[i]])), map, inv: map.map(([o, p]) => [p, o]) };
+    })());
+    return cache.get(s.t.id);
+  }
+
+  // ---------- decks ----------
+  function startDeck(s, clip, when, pos, level) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass"; filter.frequency.value = 20000; filter.connect(master);
+    const bufOffset = interp(clip.inv, pos);
+    const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter };
+    for (const st of STEMS) {
+      const src = ctx.createBufferSource(); src.buffer = clip.bufs[st];
+      const g = ctx.createGain(); g.gain.setValueAtTime(level, when);
+      src.connect(g).connect(filter); src.start(when, bufOffset);
+      d.srcs.push(src); d.gains[st] = g; d.keys[st] = [[when, level]];
+    }
+    return d;
+  }
+  const posAt = (d, time) => interp(d.clip.map, time - d.when + d.bufOffset);
+  const timeAt = (d, pos) => d.when + interp(d.clip.inv, pos) - d.bufOffset;
+  const levelAt = (d, st, time) => interp(d.keys[st], time);
+
+  // Hold a stem's level until `from`, then ramp to `value` by `to`.
+  function fade(d, st, from, to, value) {
+    const g = d.gains[st].gain, v = levelAt(d, st, from);
+    g.setValueAtTime(v, from); g.linearRampToValueAtTime(value, to);
+    d.keys[st].push([from, v], [to, value]);
+  }
+
+  // ---------- transitions ----------
+  function planMix(A, Bs, clipB) {
+    const s = A.s, tRide = timeAt(A, s.rideStart), tExit = timeAt(A, s.exit);
+    if (s.style === "blend") {
+      // Both songs are at the shared tempo here, and A's exit downbeat meets B's first downbeat.
+      const B = startDeck(Bs, clipB, tExit, Bs.entry, 0);
+      const k = n => tExit + n * 240 / s.meet;
+      // Only one groove plays at a time: B's melody arrives over A's beat,
+      // then drums and bass swap together on a downbeat.
+      fade(B, "other", k(0), k(4), 0.6);    // B's melody creeps in under A
+      fade(A, "vocals", k(4), k(8), 0);     // vocal handoff: A's singer leaves
+      fade(A, "drums", k(8), k(8.25), 0);   // groove swap on the downbeat, over one beat
+      fade(A, "bass", k(8), k(8.25), 0);
+      fade(B, "drums", k(8), k(8.25), 1);
+      fade(B, "bass", k(8), k(8.25), 1);
+      fade(B, "other", k(8), k(10), 1);
+      fade(A, "other", k(8), k(12), 0);     // A's melody fades over B's beat
+      fade(B, "vocals", k(12), k(12.5), 1); // B's singer only once A's is long gone
+      A.srcs.forEach(src => src.stop(k(16) + 0.1));
+      return { A, B, style: "blend", tRide, tExit, end: k(16) };
+    }
+    // Reset: A filters and fades out over 4 bars, B comes in under it with
+    // drums and bass, then the rest joins on its phrase.
+    const a = n => tExit + n * bar(s.t) / s.rout;
+    A.filter.frequency.setValueAtTime(20000, tExit);
+    A.filter.frequency.exponentialRampToValueAtTime(250, a(4));
+    STEMS.forEach(st => fade(A, st, a(0), a(4), 0));
+    A.srcs.forEach(src => src.stop(a(4) + 0.1));
+    const B = startDeck(Bs, clipB, a(3), Bs.entry, 0);
+    const b = n => a(3) + n * bar(Bs.t) / Bs.rin;
+    fade(B, "drums", b(0), b(0.5), 1); fade(B, "bass", b(0), b(0.5), 1);
+    fade(B, "other", b(4), b(4.5), 1); fade(B, "vocals", b(4), b(4.5), 1);
+    return { A, B, style: "reset", tRide, tExit, end: b(4.5) };
+  }
+
+  const bpmAt = (d, now) => d.t.analysis.bpm * rateAt(d.s, posAt(d, now));
+
+  function stageText(m, now) {
+    const A = name(m.A.t), B = name(m.B.t), target = (m.A.t.analysis.bpm * m.A.s.rout).toFixed(1);
+    if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ` +
+      (m.style === "blend" ? `${B} will start at the same tempo.` : `${B} (${m.B.t.analysis.bpm} BPM) is still too far to beat-match, so this ends in a reset.`);
+    if (m.style === "reset") return `Reset: ${A} filters out while ${B}'s drums and bass come in.`;
+    const n = Math.floor((now - m.tExit) / (240 / m.A.s.meet));
+    const what = n < 4 ? `${B}'s melody creeping in over ${A}'s beat.`
+      : n < 8 ? `Vocal handoff: ${A}'s vocals fading out. Groove swap at bar 9.`
+      : n < 12 ? `Groove swapped: ${B}'s drums and bass have taken over. ${A}'s melody fading.`
+      : `${B}'s vocals in.`;
+    return `Bar ${n + 1} of ${BLEND_BARS} — ${what}`;
+  }
+
+  // ---------- driver ----------
+  async function startMix(idx, pos) {
+    stopMix();
+    running = true; currentIdx = idx;
+    $("mixNow").textContent = "Preparing key-locked stems… (first time takes up to a minute per song)";
+    const [clip] = await Promise.all([loadClip(plan[idx]), plan[idx + 1] && loadClip(plan[idx + 1])]);
+    if (!running) return;
+    current = startDeck(plan[idx], clip, ctx.currentTime + 0.1, Math.max(plan[idx].entry, pos ?? plan[idx].entry), 1);
+    decks = [current];
+    if (!plan[idx + 1]) fadeOutLast(current);
+    scheduleNext();
+    $("mixSkip").disabled = $("mixStop").disabled = false;
+  }
+
+  async function scheduleNext() {
+    const A = current, Bs = plan[currentIdx + 1];
+    next = null;
+    if (!Bs) return;
+    const clip = await loadClip(Bs);
+    if (!running || A !== current) return;
+    if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
+    next = planMix(A, Bs, clip);
+    decks.push(next.B);
+    timers.push(setTimeout(() => {
+      if (!running || next?.A !== A) return;
+      cache.delete(A.t.id);
+      current = next.B; currentIdx++; decks = [current];
+      if (!plan[currentIdx + 1]) fadeOutLast(current);
+      scheduleNext();
+    }, (next.end - ctx.currentTime) * 1000 + 100));
+  }
+
+  // Stems stop at 4:30, so a long last song fades out instead of cutting.
+  function fadeOutLast(d) {
+    if (d.t.analysis.duration <= d.t.stem_seconds) return;
+    const end = timeAt(d, d.s.end);
+    STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
+  }
+
+  function stopMix() {
+    running = false;
+    timers.forEach(clearTimeout); timers = [];
+    decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
+    decks = []; current = next = null;
+    $("mixSkip").disabled = $("mixStop").disabled = true;
+  }
+
+  $("mixPlay").onclick = () => {
+    ctx.resume();
+    const order = tracks.filter(t => t.status === "ready" && !excluded.has(t.id)).sort((a, b) => a.analysis.bpm - b.analysis.bpm);
+    if (!order.length) { $("mixNow").textContent = "Tick at least one ready song first."; return; }
+    cache.clear();
+    plan = makePlan(order);
+    startMix(0);
+  };
+  $("mixStop").onclick = () => { stopMix(); $("mixNow").textContent = "Stopped."; $("mixStep").textContent = ""; $("meters").hidden = true; };
+  // Jump to 10 seconds before the next tempo ride (or the one after, if already in it).
+  $("mixSkip").onclick = () => {
+    let idx = currentIdx;
+    if (next && ctx.currentTime > next.tRide - 12) idx++;
+    if (!plan[idx + 1]) return;
+    startMix(idx, plan[idx].rideStart - 10);
+  };
+
+  // For checking beat alignment from the browser console.
+  window.mixDebug = () => ({ plan, next, current, posAt, timeAt });
+
+  setInterval(() => {
+    if (!running || !current) return;
+    const now = ctx.currentTime, cur = current, pos = posAt(cur, now);
+    let line = `Playing: ${name(cur.t)} (${bpmAt(cur, now).toFixed(1)} BPM) at ${fmt(pos)}`;
+    if (next) {
+      line += now < next.tRide
+        ? ` · Next: ${name(next.B.t)} (${next.B.t.analysis.bpm} BPM), tempo ride starts in ${fmt(next.tRide - now)}`
+        : ` → ${name(next.B.t)}`;
+      $("mixStep").textContent = now >= next.tRide ? stageText(next, now) : "";
+    } else {
+      line += plan[currentIdx + 1] ? " · preparing next song…" : " · last song";
+      $("mixStep").textContent = "";
+    }
+    if (pos < cur.s.settleEnd && cur.s.rin !== 1 && (!next || now < next.tRide))
+      $("mixStep").textContent = `Settling: ${name(cur.t)} drifting back to its own ${cur.t.analysis.bpm} BPM.`;
+    $("mixNow").textContent = line;
+
+    const body = $("meters").querySelector("tbody");
+    $("meters").hidden = false;
+    body.innerHTML = decks.filter(d => d.when <= now + 0.05).map((d, i) =>
+      `<tr class="${i ? "b" : ""}"><td>${esc(name(d.t))}</td>` +
+      STEMS.map(st => `<td><div class="meter"><div style="width:${Math.round(levelAt(d, st, now) * 100)}%"></div></div></td>`).join("") +
+      "</tr>").join("");
+  }, 100);
+})();

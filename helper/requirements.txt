@@ -1,0 +1,11 @@
+torch
+torchaudio
+demucs
+essentia
+librosa
+soundfile
+fastapi
+uvicorn[standard]
+python-multipart
+beat-this @ git+https://github.com/CPJKU/beat_this.git
+# Also needs the Rubber Band command-line tool: brew install rubberband

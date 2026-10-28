@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-DJ Test Bench</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 1000px; background: #fff; color: #111; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 20px 0 8px; }
+  #drop { border: 2px dashed #999; padding: 20px; text-align: center; border-radius: 6px; }
+  #drop.over { background: #eef; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  tr.sel { background: #ffd; }
+  tr[data-ready] { cursor: pointer; }
+  .muted { color: #777; font-size: 12px; }
+  .err { color: #b00; }
+  button { margin: 2px; padding: 4px 10px; }
+  button.off { opacity: .4; text-decoration: line-through; }
+  #phrases { display: flex; gap: 2px; margin: 8px 0; height: 46px; align-items: flex-end; }
+  #phrases div { flex: 1; background: #69c; cursor: pointer; position: relative; min-width: 4px; }
+  #phrases div.voc { background: #c66; }
+  #phrases div.exit { outline: 3px solid #090; }
+  #phrases div.now { outline: 3px solid #000; }
+  input[type=range] { width: 100%; }
+  #mix { border: 1px solid #ccc; border-radius: 6px; padding: 4px 14px 10px; margin-bottom: 12px; }
+  #mixPlay { font-size: 16px; padding: 6px 16px; }
+  .big { font-size: 15px; }
+  #meters { width: auto; }
+  #meters td { width: 90px; }
+  .meter { height: 10px; background: #eee; border-radius: 3px; overflow: hidden; }
+  .meter div { height: 100%; background: #36c; }
+  #meters tr.b .meter div { background: #c63; }
+</style>
+</head>
+<body>
+<h1>Auto-DJ test bench</h1>
+
+<div id="drop">Drop songs here, or <input type="file" id="pick" multiple accept="audio/*"></div>
+<p class="muted">Each song is analysed, then split into stems (first 4.5 minutes). Processing runs one song at a time.</p>
+
+<div id="mix">
+  <h2>Mix</h2>
+  <button id="mixPlay">▶ Play mix</button>
+  <button id="mixSkip" disabled>Skip to just before the next mix</button>
+  <button id="mixStop" disabled>Stop</button>
+  <p id="mixNow" class="big">Tick the songs you want below, then press Play mix. Songs play in order of tempo, slowest first.</p>
+  <p id="mixStep" class="muted"></p>
+  <table id="meters" hidden>
+    <thead><tr><th></th><th>drums</th><th>bass</th><th>other</th><th>vocals</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<h2>Songs</h2>
+<table>
+  <thead><tr><th>In mix</th><th>Song</th><th>Status</th><th>Tempo</th><th>Key</th><th>Length</th><th>Stems</th><th>Exit point</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<div id="player" hidden>
+  <h2>Inspect one song</h2>
+  <p class="muted">For checking the analysis, not mixing. Click a song's name in the table to load it here.</p>
+  <h2 id="ptitle"></h2>
+  <div>
+    <button id="play">Play</button>
+    <button id="toExit">Jump to 10s before exit</button>
+    <span id="time">0:00</span>
+  </div>
+  <input type="range" id="seek" min="0" step="0.1" value="0">
+  <div>
+    Source: <button id="srcStems">Stems</button><button id="srcOrig" class="off">Original</button>
+    &nbsp; Stems: <span id="stemBtns"></span>
+    &nbsp; <button id="click" class="off">Beat click</button>
+  </div>
+  <div id="phrases" title="8-bar phrases. Height = energy, red = singing, green outline = suggested exit"></div>
+  <p class="muted">Click a phrase to jump to it. Use Beat click to check the beat grid: the high beep should land on the "1" of each bar.</p>
+</div>
+
+<script>
+const API = "";
+const STEMS = ["drums", "bass", "other", "vocals"];
+let tracks = [], sel = null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// ---------- upload & list ----------
+const drop = document.getElementById("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files]); };
+document.getElementById("pick").onchange = e => upload([...e.target.files]);
+
+async function upload(files) {
+  for (const f of files.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(f.name))) {
+    const fd = new FormData(); fd.append("file", f);
+    await fetch(API + "/api/tracks", { method: "POST", body: fd });
+    refresh();
+  }
+}
+
+async function refresh() {
+  tracks = await (await fetch(API + "/api/tracks")).json();
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  for (const t of tracks) {
+    const a = t.analysis || {};
+    const tr = document.createElement("tr");
+    if (t.status === "ready") { tr.dataset.ready = 1; tr.onclick = () => open(t); }
+    if (sel && sel.id === t.id) tr.className = "sel";
+    tr.innerHTML = `
+      <td>${t.status === "ready" ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
+      <td>${esc(t.title)}</td>
+      <td class="${t.status === "error" ? "err" : ""}">${t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
+      <td>${a.bpm ?? "–"}${a.tempo_note ? `<br><span class=muted>${a.raw_bpm} ${a.tempo_note}</span>` : ""}${a.beat_error_ms != null ? `<br><span class=muted>beat grid ±${a.beat_error_ms}ms ${a.beat_error_ms < 15 ? "(steady)" : "(loose)"}</span>` : ""}</td>
+      <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
+      <td>${fmt(a.duration)}</td>
+      <td>${t.stem_speed ?? "–"}${t.stem_time ? `<br><span class=muted>${t.stem_time}s for ${fmt(t.stem_seconds)}</span>` : ""}</td>
+      <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
+    const box = tr.querySelector("input[type=checkbox]");
+    if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); };
+    rows.appendChild(tr);
+  }
+}
+// Songs left out of the mix (the generated test song is left out by default).
+const excluded = new Set(), seen = new Set();
+const inMix = t => {
+  if (!seen.has(t.id)) { seen.add(t.id); if (t.title.startsWith("synthetic")) excluded.add(t.id); }
+  return !excluded.has(t.id);
+};
+setInterval(refresh, 2000);
+refresh();
+
+// ---------- player ----------
+const ctx = new AudioContext();
+let buffers = {}, gains = {}, sources = [], startedAt = 0, offset = 0, playing = false;
+let useStems = true, stemOn = { drums: true, bass: true, other: true, vocals: true }, clickOn = false, clickTimer = null;
+
+async function open(t) {
+  stop(); sel = t; offset = 0; refresh();
+  document.getElementById("player").hidden = false;
+  document.getElementById("ptitle").textContent = `Loading ${t.title}…`;
+  const load = async url => ctx.decodeAudioData(await (await fetch(API + url)).arrayBuffer());
+  buffers = { original: await load(t.url) };
+  for (const s of STEMS) buffers[s] = await load(t.stems[s]);
+  document.getElementById("ptitle").textContent = `${t.title} — ${t.analysis.bpm} BPM, ${t.analysis.camelot}`;
+  document.getElementById("seek").max = buffers.original.duration;
+  drawPhrases();
+  const box = document.getElementById("stemBtns"); box.innerHTML = "";
+  for (const s of STEMS) {
+    const b = document.createElement("button"); b.textContent = s;
+    b.className = stemOn[s] ? "" : "off";
+    b.onclick = () => { stemOn[s] = !stemOn[s]; b.className = stemOn[s] ? "" : "off"; applyGains(); };
+    box.appendChild(b);
+  }
+}
+
+function applyGains() {
+  for (const s of STEMS) if (gains[s]) gains[s].gain.value = useStems && stemOn[s] ? 1 : 0;
+  if (gains.original) gains.original.gain.value = useStems ? 0 : 1;
+}
+
+function play() {
+  if (!buffers.original) return;
+  sources = [];
+  const at = ctx.currentTime + 0.05;
+  for (const [name, buf] of Object.entries(buffers)) {
+    if (name !== "original" && offset >= buf.duration) continue; // stems end at 4:30
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = gains[name] = ctx.createGain();
+    src.connect(g).connect(ctx.destination);
+    src.start(at, offset);
+    sources.push(src);
+  }
+  startedAt = at - offset; playing = true; applyGains();
+  if (clickOn) startClick();
+  document.getElementById("play").textContent = "Stop";
+}
+
+function stop() {
+  if (playing) offset = ctx.currentTime - startedAt;
+  sources.forEach(s => { try { s.stop(); } catch {} });
+  sources = []; playing = false; clearInterval(clickTimer);
+  document.getElementById("play").textContent = "Play";
+}
+
+function seek(t) { const was = playing; stop(); offset = Math.max(0, t); if (was) play(); }
+
+// Beat click: high beep on downbeats, low beep on other beats.
+function startClick() {
+  clearInterval(clickTimer);
+  const down = new Set(sel.analysis.downbeats.map(b => b.toFixed(3)));
+  let next = sel.analysis.beats.findIndex(b => b >= ctx.currentTime - startedAt);
+  clickTimer = setInterval(() => {
+    const now = ctx.currentTime - startedAt, beats = sel.analysis.beats;
+    while (next >= 0 && next < beats.length && beats[next] < now + 0.2) {
+      const b = beats[next++], when = startedAt + b;
+      if (when < ctx.currentTime) continue;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = down.has(b.toFixed(3)) ? 1600 : 900;
+      g.gain.setValueAtTime(0.3, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+      o.connect(g).connect(ctx.destination); o.start(when); o.stop(when + 0.06);
+    }
+  }, 50);
+}
+
+function drawPhrases() {
+  const box = document.getElementById("phrases"); box.innerHTML = "";
+  const a = sel.analysis;
+  a.phrases.forEach(p => {
+    const d = document.createElement("div");
+    d.style.height = (15 + p.energy * 85) + "%";
+    if ((p.vocals ?? 0) > 0.25) d.classList.add("voc");
+    if (a.exit && a.exit.time != null && Math.abs(p.start - a.exit.time) < 0.01) d.classList.add("exit");
+    d.dataset.start = p.start; d.dataset.end = p.end;
+    d.title = `${fmt(p.start)}–${fmt(p.end)}  energy ${p.energy}  vocals ${p.vocals ?? "?"}`;
+    d.onclick = () => seek(p.start);
+    box.appendChild(d);
+  });
+}
+
+setInterval(() => {
+  if (!buffers.original) return;
+  const t = playing ? ctx.currentTime - startedAt : offset;
+  document.getElementById("time").textContent = `${fmt(t)} / ${fmt(buffers.original.duration)}`;
+  if (document.activeElement !== document.getElementById("seek")) document.getElementById("seek").value = t;
+  for (const d of document.getElementById("phrases").children)
+    d.classList.toggle("now", t >= +d.dataset.start && t < +d.dataset.end);
+}, 200);
+
+document.getElementById("play").onclick = () => { ctx.resume(); playing ? stop() : play(); };
+document.getElementById("seek").onchange = e => seek(+e.target.value);
+document.getElementById("toExit").onclick = () => sel.analysis.exit?.time != null && seek(sel.analysis.exit.time - 10);
+document.getElementById("srcStems").onclick = () => { useStems = true; srcBtns(); applyGains(); };
+document.getElementById("srcOrig").onclick = () => { useStems = false; srcBtns(); applyGains(); };
+function srcBtns() {
+  document.getElementById("srcStems").className = useStems ? "" : "off";
+  document.getElementById("srcOrig").className = useStems ? "off" : "";
+}
+document.getElementById("click").onclick = e => {
+  clickOn = !clickOn; e.target.className = clickOn ? "" : "off";
+  clickOn && playing ? startClick() : clearInterval(clickTimer);
+};
+</script>
+<script src="/web/mix.js"></script>
+</body>
+</html>
