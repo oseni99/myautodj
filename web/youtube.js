@@ -37,7 +37,7 @@
         ${good ? ` <b style="color:#080">✓ ${r.labels.find(l => l.startsWith("official audio"))}</b>` : ""}
         ${warn.length ? ` <span class=err>${warn.join(" · ")}</span>` : ""}
         ${s?.status === "error" ? `<br><span class=err>${esc(s.error)}</span>` : ""}
-        ${s?.status === "done" ? `<br><span class=muted>Saved as ${esc(s.file)}: now analysing and splitting stems (see Songs below)</span>` : ""}
+        ${s?.status === "done" ? `<br><span class=muted>Saved as ${esc(s.file)}: now analysing and splitting stems. Tick it under Songs to add it to the mix</span>` : ""}
         </td></tr>`;
     }).join("") + "</table>";
     for (const b of $("ytResults").querySelectorAll("button[data-add]")) b.onclick = () => add(b.dataset.add);

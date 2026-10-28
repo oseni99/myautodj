@@ -137,7 +137,7 @@ async function refresh() {
       <td>${t.stem_speed ?? "–"}${t.stem_time ? `<br><span class=muted>${t.stem_time}s for ${fmt(t.stem_seconds)}</span>` : ""}</td>
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");
-    if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); window.showSetlist?.(); };
+    if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); savePicks(); window.showSetlist?.(); };
     const gb = tr.querySelector("button.genre");
     if (gb) gb.onclick = async e => {
       e.stopPropagation();
@@ -149,12 +149,16 @@ async function refresh() {
   }
   window.showSetlist?.();
 }
-// Songs left out of the mix (the generated test song is left out by default).
+// Songs left out of the mix: every song until you tick it. Your ticks are
+// remembered in this browser.
+let picked = new Set();
+try { picked = new Set(JSON.parse(localStorage.getItem("picked") || "[]")); } catch {}
 const excluded = new Set(), seen = new Set();
 const inMix = t => {
-  if (!seen.has(t.id)) { seen.add(t.id); if (t.title.startsWith("synthetic")) excluded.add(t.id); }
+  if (!seen.has(t.id)) { seen.add(t.id); if (!picked.has(t.id)) excluded.add(t.id); }
   return !excluded.has(t.id);
 };
+const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 setInterval(refresh, 2000);
 refresh();
 fetch(API + "/api/library").then(r => r.json()).then(l => document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~"));
