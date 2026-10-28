@@ -10,6 +10,7 @@
   const RIDE_BARS = 32;    // bars the outgoing song takes to ease to the shared tempo
   const SETTLE_BARS = 32;  // bars the incoming song takes to drift back to its own tempo
   const MAX_STRETCH = 0.08; // each song may be sped up/slowed by at most this much
+  const TARGET_LUFS = -9;   // every song is turned up or down to this loudness (boost capped at +6 dB)
   // Both songs meet at a tempo in between, so a blend covers gaps up to ~17%.
   const MAX_GAP = (1 + MAX_STRETCH) / (1 - MAX_STRETCH) - 1;
 
@@ -112,12 +113,15 @@
   function startDeck(s, clip, when, pos, level) {
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass"; filter.frequency.value = 20000; filter.connect(master);
+    const trim = ctx.createGain(), lufs = s.t.analysis.lufs;
+    trim.gain.value = lufs == null ? 1 : 10 ** (Math.min(6, TARGET_LUFS - lufs) / 20);
+    trim.connect(filter);
     const bufOffset = interp(clip.inv, pos);
-    const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter };
+    const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter, trim };
     for (const st of STEMS) {
       const src = ctx.createBufferSource(); src.buffer = clip.bufs[st];
       const g = ctx.createGain(); g.gain.setValueAtTime(level, when);
-      src.connect(g).connect(filter); src.start(when, bufOffset);
+      src.connect(g).connect(trim); src.start(when, bufOffset);
       d.srcs.push(src); d.gains[st] = g; d.keys[st] = [[when, level]];
     }
     return d;

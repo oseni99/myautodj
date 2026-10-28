@@ -133,7 +133,7 @@ async function refresh() {
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
       <td>${a.genre_guess ? `<button class="genre" title="${esc(t.genre ? "set by you" : "guess: " + a.genre_reason)}. Click to change.">${genreOf(t)}${t.genre ? "" : "?"}</button>` : "–"}</td>
       <td>${fmt(a.duration)}</td>
-      <td>${a.quality ? `<span class="${a.quality.cutoff_khz < 17 ? "err" : ""}">${a.quality.label}</span><br><span class=muted>sound up to ${a.quality.cutoff_khz} kHz · ${a.quality.codec ?? "?"} ${a.quality.kbps || ""}k${a.quality.upscaled ? " · labelled high quality but made from a ~128k copy" : ""}</span>` : "–"}</td>
+      <td>${a.quality ? `<span class="${a.quality.cutoff_khz < 17 ? "err" : ""}">${a.quality.label}</span><br><span class=muted>sound up to ${a.quality.cutoff_khz} kHz · ${a.quality.codec ?? "?"} ${a.quality.kbps || ""}k${a.quality.upscaled ? " · labelled high quality but made from a ~128k copy" : ""}${a.lufs != null ? ` · ${a.lufs} LUFS` : ""}</span>` : "–"}</td>
       <td>${t.stem_speed ?? "–"}${t.stem_time ? `<br><span class=muted>${t.stem_time}s for ${fmt(t.stem_seconds)}</span>` : ""}</td>
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");

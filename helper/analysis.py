@@ -1,5 +1,6 @@
 """Song analysis: tempo, beat grid, downbeats, key, energy and 8-bar phrases."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -97,6 +98,13 @@ def _fit_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float):
     return 60.0 / beat_len, grid, grid[gidx % 4 == phase], err_ms
 
 
+def loudness(path: str, seconds: float = 270) -> float:
+    """Integrated loudness (EBU R128, LUFS) of the part of the song that gets played."""
+    log = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", str(seconds), "-i", path,
+                          "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log)[-1])
+
+
 def audio_quality(audio: np.ndarray, path: str) -> dict:
     """Real quality from where the sound stops, not what the file claims.
 
@@ -192,6 +200,7 @@ def analyse(path: str) -> dict:
         "beat_error_ms": round(float(confidence), 1),
         "beat_tracker": tracker,
         "quality": audio_quality(audio, path),
+        "lufs": loudness(path),
         "beats": [round(float(b), 3) for b in beats],
         "downbeats": [round(float(b), 3) for b in downbeats],
         "key": f"{key} {scale}",
