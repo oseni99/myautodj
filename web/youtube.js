@@ -20,6 +20,7 @@
   function button(r) {
     const s = state[r.id];
     if (r.in_library || s?.status === "done") return `<button disabled>In library</button>`;
+    if (s?.status === "finding") return `<button disabled>Finding audio…</button>`;
     if (s?.status === "downloading") return `<button disabled>Downloading ${Math.round(s.progress * 100)}%</button>`;
     if (s?.status === "saving") return `<button disabled>Saving…</button>`;
     return `<button data-add="${r.id}">${s?.status === "error" ? "Retry" : "Add"}</button>`;
@@ -54,7 +55,7 @@
 
   // Follow download progress while anything is in flight.
   setInterval(async () => {
-    if (!Object.values(state).some(s => s.status === "downloading" || s.status === "saving")) return;
+    if (!Object.values(state).some(s => ["finding", "downloading", "saving"].includes(s.status))) return;
     for (const s of await (await fetch("/api/youtube/downloads")).json()) state[s.id] = s;
     render();
   }, 1000);

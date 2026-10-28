@@ -12,3 +12,6 @@ helper/models/
 test-audio/
 
 .DS_Store
+
+# Helper log (start.sh)
+helper/helper.log

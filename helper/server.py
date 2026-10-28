@@ -250,7 +250,7 @@ downloads: dict[str, dict] = {}  # video id -> progress shown on the page
 def _download(vid: str) -> None:
     state = downloads[vid]
     try:
-        path = youtube.download(vid, LIBRARY, lambda f: state.update(progress=round(f, 3)))
+        path = youtube.download(vid, LIBRARY, lambda f: state.update(status="downloading", progress=round(f, 3)))
         state.update(status="saving", progress=1.0)
         with _lib_lock:
             st = path.stat()
@@ -278,9 +278,9 @@ class DownloadRequest(BaseModel):
 
 @app.post("/api/youtube/download")
 def youtube_download(req: DownloadRequest):
-    if downloads.get(req.id, {}).get("status") in ("downloading", "saving"):
+    if downloads.get(req.id, {}).get("status") in ("finding", "downloading", "saving"):
         return downloads[req.id]
-    downloads[req.id] = {"id": req.id, "title": req.title, "status": "downloading", "progress": 0.0}
+    downloads[req.id] = {"id": req.id, "title": req.title, "status": "finding", "progress": 0.0}  # YouTube lookup: most of the wait
     threading.Thread(target=_download, args=(req.id,), daemon=True).start()
     return downloads[req.id]
 
