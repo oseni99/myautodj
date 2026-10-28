@@ -258,12 +258,21 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
 
 
 def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:
-    """Mark how much singing is in each phrase, from the vocal stem (mono, SR)."""
+    """Mark how much singing is in each phrase and each beat, from the vocal stem (mono, SR)."""
     rms_all = float(np.sqrt(np.mean(vocals ** 2))) + 1e-9
     for p in result["phrases"]:
         seg = vocals[int(p["start"] * SR):int(p["end"] * SR)]
         level = float(np.sqrt(np.mean(seg ** 2))) / rms_all if len(seg) else 0.0
         p["vocals"] = round(min(level, 2.0) / 2.0, 3)
+    # Per beat: the share of it with singing, i.e. above a level 18 dB under the
+    # song's loud vocal (95th percentile). Lets the mixer avoid cutting a word off.
+    hop = 512
+    n = len(vocals) // hop
+    db = 20 * np.log10(np.sqrt(np.mean(vocals[:n * hop].reshape(n, hop) ** 2, axis=1)) + 1e-9)
+    on = db > max(np.percentile(db, 95) - 18, -50)  # floor: an all-but-silent stem has no singing
+    f = lambda t: max(0, int(t * SR / hop))
+    result["vocal_beats"] = [round(float(on[f(a):f(b)].mean()), 2) if f(b) <= n else 0.0
+                             for a, b in zip(result["beats"], result["beats"][1:])]
 
 
 def suggest_exit(result: dict, cap: float = 240.0, blend_bars: int = 16) -> dict | None:

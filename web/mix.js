@@ -34,16 +34,41 @@
     return k[k.length - 1][1];
   }
 
-  // Where to start mixing out: the analysed exit, kept inside the stem window.
-  function exitPoint(t) {
-    const a = t.analysis, need = BLEND_BARS * bar(t);
+  // How much singing an exit at downbeat `t` would cut off, 0..1. Blend: what's
+  // still sung as A's vocals fade over bars 4–8, weighted by how far they've faded.
+  // Echo-out: singing on beats 3–4, where A's vocals fade out under the echo.
+  function vocalCut(a, t, style) {
+    const v = a.vocal_beats, j = a.beats.findIndex(x => x > t - 0.05);
+    if (style === "reset") return 0.6 * (v[j + 2] ?? 1) + 0.4 * (v[j + 3] ?? 1);
+    let cut = 0;
+    for (let i = 0; i < 16; i++) cut += (v[j + 16 + i] ?? 1) * (i + 0.5) / 16;
+    return cut / 8;
+  }
+
+  // Where to start mixing out: the analysed exit, kept inside the stem window and
+  // no earlier than `min`, then moved to a nearby downbeat (phrase starts preferred,
+  // up to 24 bars earlier) where the singer won't be cut off mid-word.
+  function exitPoint(t, style, min) {
+    const a = t.analysis, b = bar(t), need = BLEND_BARS * b;
     const limit = Math.min(a.duration, t.stem_seconds) - 1;
     let ex = a.exit?.time;
+    const capped = ex != null;
     if (ex == null || ex + need > limit) {
       const fits = a.phrases.map(p => p.start).filter(s => s > 30 && s + need <= limit);
       ex = fits.length ? fits[fits.length - 1] : Math.max(0, limit - need);
     }
-    return ex;
+    ex = Math.max(ex, min);
+    if (!a.vocal_beats) return ex;
+    // A long song's exit is already the latest under the cap; a short one may go to its outro.
+    const hi = capped ? ex : limit - (style === "blend" ? BLEND_BARS : 4) * b;
+    const k0 = a.downbeats.findIndex(x => x > ex - 0.05);
+    let best = ex, score = vocalCut(a, ex, style);
+    a.downbeats.forEach((d, k) => {
+      if (d < Math.max(30, min) || d > hi || k < k0 - 24) return;
+      const sc = vocalCut(a, d, style) + (k < k0 ? 0.015 : 0.005) * Math.abs(k - k0) + (k % 8 ? k % 4 ? 0.25 : 0.1 : 0);
+      if (sc < score) { best = d; score = sc; }
+    });
+    return best;
   }
   const entryPoint = t => t.analysis.downbeats[0] ?? 0;
   // After an echo-out the next song comes in on its own, so skip a quiet
@@ -77,7 +102,7 @@
         s.settleEnd = Math.min(s.settleEnd, s.end);
         s.curve = [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.end, 1]];
       } else {
-        s.exit = Math.max(exitPoint(s.t), s.inEnd + 8 * b);
+        s.exit = exitPoint(s.t, s.style, s.inEnd + 8 * b);
         s.rideStart = Math.max(s.exit - RIDE_BARS * b, s.settleEnd);
         s.end = s.exit + (s.style === "blend" ? BLEND_BARS : 4) * b;
         // A short song may still be settling when its ride starts: go straight from rin to rout.
