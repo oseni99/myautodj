@@ -232,7 +232,7 @@
     const m = st.next;
     if (m && !risers.has(m) && settings.amount >= 20) {
       const bar = m.style === "blend" ? 240 / m.A.s.meet : 240 / (m.A.t.analysis.bpm * m.A.s.rout);
-      const hit = m.style === "blend" ? m.tExit + 8 * bar : m.tIn;
+      const hit = m.style === "blend" ? m.tSwap : m.tIn;
       if (hit - 4 * bar > now) { riser(hit - 4 * bar, hit, 0.5 + settings.amount / 200); risers.add(m); }
     }
   }, 25);

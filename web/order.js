@@ -15,6 +15,15 @@ window.tempoMatch = (a, b) => [1, 0.5, 2]
   .map(f => ({ f, gap: Math.abs(Math.log(b.analysis.bpm * f / a.analysis.bpm)) }))
   .reduce((x, y) => y.gap < x.gap - 0.01 ? y : x);
 
+// How a blend between two songs is sized. A short song (under 2:30) or a slow
+// tempo (16 bars over 45 s) gets an 8-bar blend instead of 16, and a short song
+// may be stretched 5% instead of 8%, so it still mostly plays as itself.
+window.blendShape = (a, b) => {
+  const playable = t => Math.min(t.analysis.duration, t.stem_seconds ?? t.analysis.duration);
+  const short = Math.min(playable(a), playable(b)) < 150, stretch = short ? 0.05 : 0.08;
+  return { bars: short || 16 * 240 / a.analysis.bpm > 45 ? 8 : 16, maxGap: Math.log((1 + stretch) / (1 - stretch)) };
+};
+
 // Genres that mix well together share a family.
 window.GENRE_NAMES = { afrobeats: "Afrobeats", amapiano: "Amapiano", hiphop: "Hip-hop/rap", rnb: "R&B", dancehall: "Dancehall", house: "House", pop: "Pop", other: "Other" };
 window.GENRE_FAMILY = { afrobeats: "afro", dancehall: "afro", amapiano: "dance", house: "dance", hiphop: "urban", rnb: "urban", pop: "pop", other: "other" };
@@ -49,8 +58,8 @@ window.planOrder = (() => {
   }
 
   function stepCost(a, b, shape, E) {
-    const { gap, f } = tempoMatch(a, b);
-    const tempo = gap / BLEND_GAP + (gap > BLEND_GAP ? 3 : 0); // a reset costs a lot
+    const { gap, f } = tempoMatch(a, b), { maxGap } = blendShape(a, b);
+    const tempo = gap / BLEND_GAP + (gap > maxGap ? 3 : 0); // a reset costs a lot
     const key = keyCost(a.analysis.camelot, b.analysis.camelot);
     const ea = E.get(a.id), eb = E.get(b.id), ga = genreOf(a), gb = genreOf(b);
     let energy = 0, genre = 0;
@@ -65,13 +74,13 @@ window.planOrder = (() => {
     }
     if (ga !== gb && (shape === "build" || shape === "steady" || shape === "down"))
       genre = GENRE_FAMILY[ga] === GENRE_FAMILY[gb] ? 0.3 : 1; // a neighbouring genre is fine, a far one isn't
-    return { total: tempo + 0.8 * key + energy + genre, gap, f, key, blend: gap <= BLEND_GAP };
+    return { total: tempo + 0.8 * key + energy + genre, gap, f, key, blend: gap <= maxGap };
   }
 
   // Tempo range of a song that could blend with both a and b, to suggest adding.
   function bridge(a, b) {
-    const lo = Math.min(a.analysis.bpm, b.analysis.bpm), hi = Math.max(a.analysis.bpm, b.analysis.bpm);
-    const from = Math.ceil(hi / Math.exp(BLEND_GAP)), to = Math.floor(lo * Math.exp(BLEND_GAP));
+    const lo = Math.min(a.analysis.bpm, b.analysis.bpm), hi = Math.max(a.analysis.bpm, b.analysis.bpm), g = blendShape(a, b).maxGap;
+    const from = Math.ceil(hi / Math.exp(g)), to = Math.floor(lo * Math.exp(g));
     return from <= to ? `; a song at ${from}–${to} BPM in between would blend both ways` : "";
   }
 
