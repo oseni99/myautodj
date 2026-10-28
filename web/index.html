@@ -64,9 +64,14 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
   <ol id="setlist"></ol>
 </div>
 
+<h2>Find songs on YouTube</h2>
+<form id="ytForm"><input id="ytQ" placeholder="Song name, e.g. Tshwala Bam" style="width:320px; padding:4px"> <button>Search</button></form>
+<p class="muted">Best versions first: label uploads ("Provided to YouTube by…") and official audio. Downloads the audio only, best quality, no conversion, into your songs folder.</p>
+<div id="ytResults"></div>
+
 <h2>Songs</h2>
 <table>
-  <thead><tr><th>In mix</th><th>Song</th><th>Status</th><th>Tempo</th><th>Key</th><th>Genre</th><th>Length</th><th>Stems</th><th>Exit point</th></tr></thead>
+  <thead><tr><th>In mix</th><th>Song</th><th>Status</th><th>Tempo</th><th>Key</th><th>Genre</th><th>Length</th><th>Quality</th><th>Stems</th><th>Exit point</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 
@@ -128,6 +133,7 @@ async function refresh() {
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
       <td>${a.genre_guess ? `<button class="genre" title="${esc(t.genre ? "set by you" : "guess: " + a.genre_reason)}. Click to change.">${genreOf(t)}${t.genre ? "" : "?"}</button>` : "–"}</td>
       <td>${fmt(a.duration)}</td>
+      <td>${a.quality ? `<span class="${a.quality.cutoff_khz < 17 ? "err" : ""}">${a.quality.label}</span><br><span class=muted>sound up to ${a.quality.cutoff_khz} kHz · ${a.quality.codec ?? "?"} ${a.quality.kbps || ""}k${a.quality.upscaled ? " · labelled high quality but made from a ~128k copy" : ""}</span>` : "–"}</td>
       <td>${t.stem_speed ?? "–"}${t.stem_time ? `<br><span class=muted>${t.stem_time}s for ${fmt(t.stem_seconds)}</span>` : ""}</td>
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");
@@ -268,5 +274,6 @@ document.getElementById("click").onclick = e => {
 <script src="/web/order.js"></script>
 <script src="/web/mix.js"></script>
 <script src="/web/beats.js"></script>
+<script src="/web/youtube.js"></script>
 </body>
 </html>

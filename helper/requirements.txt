@@ -8,4 +8,5 @@ fastapi
 uvicorn[standard]
 python-multipart
 beat-this @ git+https://github.com/CPJKU/beat_this.git
+yt-dlp[default]  # YouTube search/download; uses Node (already installed) as its JS runtime
 # Also needs the Rubber Band command-line tool: brew install rubberband

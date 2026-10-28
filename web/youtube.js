@@ -1,0 +1,61 @@
+// YouTube search box: shows ranked results and downloads the audio into the
+// songs folder, where the helper picks it up like any other file.
+(() => {
+  const $ = id => document.getElementById(id);
+  let results = [], state = {};
+
+  $("ytForm").onsubmit = async e => {
+    e.preventDefault();
+    const q = $("ytQ").value.trim();
+    if (!q) return;
+    $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
+    try {
+      results = await (await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`)).json();
+      render();
+    } catch {
+      $("ytResults").innerHTML = "<p class=err>Search failed. Is the helper running?</p>";
+    }
+  };
+
+  function button(r) {
+    const s = state[r.id];
+    if (r.in_library || s?.status === "done") return `<button disabled>In library</button>`;
+    if (s?.status === "downloading") return `<button disabled>Downloading ${Math.round(s.progress * 100)}%</button>`;
+    if (s?.status === "saving") return `<button disabled>Saving…</button>`;
+    return `<button data-add="${r.id}">${s?.status === "error" ? "Retry" : "Add"}</button>`;
+  }
+
+  function render() {
+    if (!results.length) { $("ytResults").innerHTML = "<p class=muted>No results.</p>"; return; }
+    $("ytResults").innerHTML = "<table>" + results.map(r => {
+      const good = r.labels.some(l => l.startsWith("official audio"));
+      const warn = r.labels.filter(l => !l.startsWith("official audio"));
+      const s = state[r.id];
+      return `<tr><td style="width:130px">${button(r)}</td>
+        <td><a href="${r.url}" target="_blank" rel="noopener">${esc(r.title)}</a>
+        <br><span class=muted>${esc(r.channel ?? "")} · ${fmt(r.duration)}</span>
+        ${good ? ` <b style="color:#080">✓ ${r.labels.find(l => l.startsWith("official audio"))}</b>` : ""}
+        ${warn.length ? ` <span class=err>${warn.join(" · ")}</span>` : ""}
+        ${s?.status === "error" ? `<br><span class=err>${esc(s.error)}</span>` : ""}
+        ${s?.status === "done" ? `<br><span class=muted>Saved as ${esc(s.file)}: now analysing and splitting stems (see Songs below)</span>` : ""}
+        </td></tr>`;
+    }).join("") + "</table>";
+    for (const b of $("ytResults").querySelectorAll("button[data-add]")) b.onclick = () => add(b.dataset.add);
+  }
+
+  async function add(id) {
+    const r = results.find(x => x.id === id);
+    state[id] = await (await fetch("/api/youtube/download", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, title: r?.title ?? "" }),
+    })).json();
+    render();
+  }
+
+  // Follow download progress while anything is in flight.
+  setInterval(async () => {
+    if (!Object.values(state).some(s => s.status === "downloading" || s.status === "saving")) return;
+    for (const s of await (await fetch("/api/youtube/downloads")).json()) state[s.id] = s;
+    render();
+  }, 1000);
+})();

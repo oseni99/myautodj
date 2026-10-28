@@ -1,0 +1,109 @@
+"""YouTube search and audio download (yt-dlp) for the music library.
+
+Downloads the best audio stream only (usually Opus ~135-160 kbps or M4A),
+kept in its original format: no video, no MP3 re-encode.
+"""
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from yt_dlp import YoutubeDL
+
+# yt-dlp needs a JavaScript runtime for YouTube; Node is already installed.
+_BASE = {"quiet": True, "no_warnings": True, "noprogress": True}
+if shutil.which("node"):
+    _BASE["js_runtimes"] = {"node": {"path": shutil.which("node")}}
+
+_BAD = [  # (pattern in title, score, label)
+    (r"sped ?up|speed ?up|slowed|nightcore|reverb|8d audio", -60, "sped up / slowed"),
+    (r"karaoke|instrumental", -40, "instrumental"),
+    (r"\bcover\b", -35, "cover"),
+    (r"lyric", -25, "lyric video"),
+    (r"\blive\b|performance|concert", -20, "live"),
+    (r"visuali[sz]er", -5, "visualizer"),
+]
+
+
+def _rank(entry: dict, query: str) -> tuple[int, list[str]]:
+    title = (entry.get("title") or "").lower()
+    desc = (entry.get("description") or "").lower()
+    score, labels = 0, []
+    if desc.startswith("provided to youtube by"):
+        score, labels = score + 50, labels + ["official audio (label upload)"]
+    elif "official audio" in title:
+        score, labels = score + 35, labels + ["official audio"]
+    elif re.search(r"official (music )?video", title):
+        score, labels = score + 10, labels + ["music video: may have an intro or skit"]
+    for pattern, points, label in _BAD:
+        if re.search(pattern, title) and not re.search(pattern, query.lower()):
+            score, labels = score + points, labels + [label]
+    if "remix" in title and "remix" not in query.lower():
+        score, labels = score - 10, labels + ["remix"]
+    duration = entry.get("duration") or 0
+    if duration and not 90 <= duration <= 600:
+        score, labels = score - 30, labels + ["unusual length"]
+    return score, labels
+
+
+def search(query: str, limit: int = 10) -> list[dict]:
+    with YoutubeDL({**_BASE, "skip_download": True, "extract_flat": "in_playlist"}) as y:
+        info = y.extract_info(f"ytsearch{limit}:{query}", download=False)
+    results = []
+    for i, e in enumerate(info.get("entries") or []):
+        if not e.get("id"):
+            continue
+        score, labels = _rank(e, query)
+        results.append({
+            "id": e["id"], "title": e.get("title"), "channel": e.get("channel"),
+            "duration": e.get("duration"), "views": e.get("view_count"),
+            "url": f"https://www.youtube.com/watch?v={e['id']}",
+            "labels": labels, "score": score - i,  # YouTube's own order breaks ties
+        })
+    return sorted(results, key=lambda r: -r["score"])
+
+
+def _clean(s: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]+', "", s).strip()
+
+
+def _filename(info: dict) -> str:
+    """'Artist - Title', from the label's metadata when YouTube has it."""
+    title = info.get("track") or info.get("title") or info["id"]
+    if " - " in title and not info.get("track"):
+        return _clean(title)  # already "Artist - Title (Official ...)"
+    artist = info.get("artist") or re.sub(r"\s*(- Topic|VEVO)$", "", info.get("channel") or "")
+    return _clean(f"{artist} - {title}" if artist else title)
+
+
+def download(video_id: str, library: Path, progress) -> Path:
+    """Download the best audio of a video into `library`. `progress(fraction)` is called as it goes."""
+    def hook(d):
+        if d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if total:
+                progress(min(d.get("downloaded_bytes", 0) / total, 1.0))
+            elif d.get("fragment_count"):  # YouTube often streams in chunks with no total size
+                progress(min((d.get("fragment_index") or 0) / d["fragment_count"], 1.0))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        opts = {**_BASE,
+                "format": "bestaudio/best",
+                "outtmpl": str(Path(tmp) / "%(id)s.%(ext)s"),
+                "progress_hooks": [hook],
+                "postprocessors": [
+                    # 'best' copies the audio out of the WebM/MP4 without re-encoding
+                    {"key": "FFmpegExtractAudio", "preferredcodec": "best"},
+                    {"key": "FFmpegMetadata", "add_metadata": True},
+                ]}
+        with YoutubeDL(opts) as y:
+            info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        files = [f for f in Path(tmp).iterdir() if f.is_file()]
+        if not files:
+            raise RuntimeError("download produced no audio file")
+        src = files[0]
+        dest = library / f"{_filename(info)}{src.suffix}"
+        if dest.exists():
+            dest = library / f"{dest.stem} [{video_id}]{src.suffix}"
+        shutil.move(str(src), dest)
+        return dest

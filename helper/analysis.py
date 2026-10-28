@@ -1,4 +1,5 @@
 """Song analysis: tempo, beat grid, downbeats, key, energy and 8-bar phrases."""
+import json
 import subprocess
 from pathlib import Path
 
@@ -96,8 +97,56 @@ def _fit_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float):
     return 60.0 / beat_len, grid, grid[gidx % 4 == phase], err_ms
 
 
+def audio_quality(audio: np.ndarray, path: str) -> dict:
+    """Real quality from where the sound stops, not what the file claims.
+
+    Lossy encoders cut the highs: ~16 kHz for 128 kbps MP3, ~20 kHz for
+    YouTube Opus and 320 kbps MP3, nothing for lossless. A "320 kbps" file
+    that stops at 16 kHz was made from a 128 kbps copy.
+    """
+    n = 4096
+    hop = max(len(audio) // 80, 1)
+    frames = [audio[i:i + n] * np.hanning(n) for i in range(0, len(audio) - n, hop)]
+    rms = np.array([np.sqrt(np.mean(f ** 2)) for f in frames])
+    spec = np.mean([np.abs(np.fft.rfft(f)) ** 2 for f, r in zip(frames, rms) if r >= np.median(rms)], axis=0)
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    db = 10 * np.log10(spec + 1e-20)
+    smooth = np.convolve(db, np.ones(47) / 47, mode="same")  # ~500 Hz
+    rel = smooth - np.median(db[(freqs > 2000) & (freqs < 8000)])
+    audible = np.where((rel > -25) & (freqs < SR / 2 - 300))[0]
+    cutoff = float(freqs[audible[-1]] / 1000) if len(audible) else 0.0
+
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                            "stream=codec_name,bit_rate:format=bit_rate", "-of", "json", path],
+                           capture_output=True, text=True).stdout
+    info = json.loads(probe or "{}")
+    stream = (info.get("streams") or [{}])[0]
+    kbps = int(stream.get("bit_rate") or info.get("format", {}).get("bit_rate") or 0) // 1000
+
+    if cutoff >= 20.5:
+        label = "high (lossless / 320k)"
+    elif cutoff >= 19:
+        label = "good (≈ YouTube Opus / 256k)"
+    elif cutoff >= 17:
+        label = "OK (≈ 160–192k)"
+    elif cutoff >= 15:
+        label = "low (≈ 128k)"
+    else:
+        label = "very low"
+    upscaled = kbps >= 256 and cutoff < 17.5 and stream.get("codec_name") == "mp3"
+    return {"cutoff_khz": round(cutoff, 1), "label": label, "codec": stream.get("codec_name"),
+            "kbps": kbps, "upscaled": upscaled}
+
+
+def load_mono(path: str) -> np.ndarray:
+    """Decode any format (incl. Opus/WebM from YouTube) to mono float32 at SR via ffmpeg."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).copy()
+
+
 def analyse(path: str) -> dict:
-    audio = es.MonoLoader(filename=path, sampleRate=SR)()
+    audio = load_mono(path)
     duration = len(audio) / SR
 
     try:
@@ -142,6 +191,7 @@ def analyse(path: str) -> dict:
         "tempo_note": tempo_note,
         "beat_error_ms": round(float(confidence), 1),
         "beat_tracker": tracker,
+        "quality": audio_quality(audio, path),
         "beats": [round(float(b), 3) for b in beats],
         "downbeats": [round(float(b), 3) for b in downbeats],
         "key": f"{key} {scale}",

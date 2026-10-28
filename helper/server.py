@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 import analysis
 import stretch
+import youtube
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
@@ -140,15 +141,16 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
 # picked up and processed; anything removed disappears from the page.
 LIBRARY = Path(os.environ.get("MYDJ_LIBRARY", Path.home() / "Music" / "mydj")).expanduser()
 LIBRARY.mkdir(parents=True, exist_ok=True)
-AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".aif", ".aiff"}
+AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".webm", ".aif", ".aiff"}
 _seen: dict[str, tuple] = {}  # library path -> (size, mtime) already imported
+_lib_lock = threading.Lock()  # the watcher and downloads both import files
 
 
-def _import(body: bytes, filename: str, library_path: Path) -> dict:
+def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before."""
     tid = hashlib.sha1(body).hexdigest()[:12]
     if _meta_path(tid).exists():
-        _update(tid, library_path=str(library_path), missing=False)
+        _update(tid, library_path=str(library_path), missing=False, **extra)
         meta = _read_meta(tid)
         if meta["status"] == "error":
             _update(tid, status="queued")
@@ -159,7 +161,7 @@ def _import(body: bytes, filename: str, library_path: Path) -> dict:
     name = "original" + Path(filename).suffix.lower()
     (folder / name).write_bytes(body)
     meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
-            "status": "queued", "library_path": str(library_path)}
+            "status": "queued", "library_path": str(library_path), **extra}
     _write_meta(tid, meta)
     jobs.put(tid)
     return meta
@@ -175,9 +177,10 @@ def _scan_library() -> None:
         if time.time() - st.st_mtime < 3:  # still being downloaded or copied
             continue
         sig = (st.st_size, st.st_mtime)
-        if _seen.get(str(f)) != sig:
-            _import(f.read_bytes(), f.name, f)
-            _seen[str(f)] = sig
+        with _lib_lock:
+            if _seen.get(str(f)) != sig:
+                _import(f.read_bytes(), f.name, f)
+                _seen[str(f)] = sig
     for p in DATA.glob("*/meta.json"):
         meta = json.loads(p.read_text())
         lp = meta.get("library_path")
@@ -229,6 +232,53 @@ async def add_track(file: UploadFile):
 def list_tracks():
     metas = [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
     return [m for m in metas if not m.get("missing")]
+
+
+# ---------- YouTube ----------
+downloads: dict[str, dict] = {}  # video id -> progress shown on the page
+
+
+def _download(vid: str) -> None:
+    state = downloads[vid]
+    try:
+        path = youtube.download(vid, LIBRARY, lambda f: state.update(progress=round(f, 3)))
+        state.update(status="saving", progress=1.0)
+        with _lib_lock:
+            st = path.stat()
+            _seen[str(path)] = (st.st_size, st.st_mtime)
+            meta = _import(path.read_bytes(), path.name, path, youtube_id=vid,
+                           source_url=f"https://www.youtube.com/watch?v={vid}")
+        state.update(status="done", track_id=meta["id"], file=path.name)
+    except Exception as e:  # shown next to the search result
+        state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
+
+
+@app.get("/api/youtube/search")
+def youtube_search(q: str):
+    have = {json.loads(p.read_text()).get("youtube_id") for p in DATA.glob("*/meta.json")}
+    results = youtube.search(q)
+    for r in results:
+        r["in_library"] = r["id"] in have
+    return results
+
+
+class DownloadRequest(BaseModel):
+    id: str
+    title: str = ""
+
+
+@app.post("/api/youtube/download")
+def youtube_download(req: DownloadRequest):
+    if downloads.get(req.id, {}).get("status") in ("downloading", "saving"):
+        return downloads[req.id]
+    downloads[req.id] = {"id": req.id, "title": req.title, "status": "downloading", "progress": 0.0}
+    threading.Thread(target=_download, args=(req.id,), daemon=True).start()
+    return downloads[req.id]
+
+
+@app.get("/api/youtube/downloads")
+def youtube_downloads():
+    return list(downloads.values())
 
 
 @app.get("/api/library")
