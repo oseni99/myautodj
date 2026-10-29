@@ -452,10 +452,13 @@
     } else setlist = planOrder(songs, shape);
     songsKey = sk;
     const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
+    // The lined-up transition is already scheduled, so label it as it will play, not by the menu.
+    const stepNote = i => i === currentIdx && next?.style === "reset"
+      ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;
     const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
       `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}</span>` +
-      (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${setlist.steps[i].note}</span>` : "") + "</li>").join("");
+      (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
   $("mixPlay").onclick = () => {

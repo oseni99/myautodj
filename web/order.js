@@ -118,9 +118,10 @@ window.planOrder = (() => {
   function describe(order, shape, E = energies(order)) {
     const steps = order.slice(1).map((b, i) => {
       const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
+      const loose = [a, b].find(t => t.analysis.groove === false); // the mixer crossfades these, whatever the tempo
       return {
-        blend: c.blend,
-        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${c.blend ? `blend${c.f === 1 ? "" : c.f < 1 ? " (half time)" : " (double time)"}` : `${window.bigJumpStyle?.(a, b) === "bridge" ? "beat bridge" : "echo-out"} (too far to blend${bridge(a, b)})`}` +
+        blend: c.blend && !loose,
+        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${loose ? `crossfade (${loose.analysis.groove_note})` : c.blend ? `blend${c.f === 1 ? "" : c.f < 1 ? " (half time)" : " (double time)"}` : `${window.bigJumpStyle?.(a, b) === "bridge" ? "beat bridge" : "echo-out"} (too far to blend${bridge(a, b)})`}` +
           ` · ${keyWord(c.key)} (${a.analysis.camelot}→${b.analysis.camelot})` +
           ` · energy ${Math.abs(de) < 0.03 ? "level" : de > 0 ? "up" : "down"}` +
           (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),
