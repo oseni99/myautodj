@@ -200,7 +200,7 @@
     if (!hitLoads.has(song.id))
       hitLoads.set(song.id, Promise.all(Object.entries(song.analysis.hits).map(async ([k, url]) => [k, await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())]))
         .then(e => { hitCache.set(song.id, Object.fromEntries(e)); return hitCache.get(song.id); },
-          () => { hitLoads.delete(song.id); return null; })); // failed (helper restarting?): try again next time
+          () => { setTimeout(() => hitLoads.delete(song.id), 5000); return null; })); // failed (helper restarting?): retry in 5 s, not every tick
     return hitLoads.get(song.id);
   };
   const hitsFor = song => (loadHits(song), hitCache.get(song.id));
