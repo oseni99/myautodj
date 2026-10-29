@@ -64,14 +64,6 @@
     // Talking drum: a pitch bend up (squeeze) or down (release).
     talkUp: (t, v) => osc("triangle", t, 140, 230, 0.12, 0.3, env(t, v * 0.5, 0.25)),
     talkDown: (t, v) => osc("triangle", t, 230, 140, 0.12, 0.3, env(t, v * 0.5, 0.25)),
-    // Log drum: a short pitched thump on the song's root note, slightly driven.
-    log: (t, v, f) => {
-      const shaper = ctx.createWaveShaper();
-      shaper.curve = new Float32Array(256).map((_, i) => Math.tanh(2.5 * (i / 128 - 1)));
-      shaper.connect(env(t, v * 0.7, 0.35, 0.004));
-      osc("sine", t, f * 1.6, f, 0.03, 0.45, shaper);
-      osc("triangle", t, f * 3.2, f * 2, 0.03, 0.2, env(t, v * 0.12, 0.12));
-    },
   };
 
   // Rising noise sweep from t0 to t1, then an impact on t1 (the groove swap).
@@ -107,9 +99,10 @@
         { sound: "shaker", min: 0, hits: { 0: .4, 1: .25, 2: .8, 3: .3, 4: .4, 5: .25, 6: .8, 7: .3, 8: .4, 9: .25, 10: .8, 11: .3, 12: .4, 13: .25, 14: .8, 15: .3 } },
         { sound: "clap", min: 35, hits: { 4: .7, 12: .7 } },
         { sound: "rim", min: 35, hits: { 3: .4, 7: .4, 11: .4, 15: .3 } },
-        { sound: "log", min: 60, hits: { 0: .9, 3: .8, 6: .8, 12: .7, 14: .9 }, notes: { 14: 1.5 } }, // 14 hits the fifth
+        // No log drum: amapiano songs have their own, and a second one clashed.
+        { sound: "openHat", min: 60, hits: { 2: .4, 6: .4, 10: .4, 14: .4 } },
       ],
-      fill: { min: 80, hits: { 8: "log", 10: "log", 12: "log", 13: "log", 14: "log", 15: "log" } },
+      fill: { min: 80, hits: { 8: "rim", 10: "rim", 12: "clap", 13: "rim", 14: "clap", 15: "rim" } },
     },
     hiphop: {
       swing: 0.08,
@@ -162,16 +155,6 @@
     },
   };
 
-  const NOTES = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
-  // Root note of the song's key, placed between 41 and 82 Hz for the log drum.
-  function rootHz(key) {
-    const semi = NOTES[(key || "A").split(" ")[0]] ?? 9;
-    let f = 55 * Math.pow(2, (semi - 9) / 12);
-    while (f < 41) f *= 2;
-    while (f >= 82) f /= 2;
-    return f;
-  }
-
   // ---------- settings ----------
   const settings = { on: false, kit: "auto", amount: 50 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem("beatLayer") || "{}")); } catch {}
@@ -190,7 +173,7 @@
 
   // Real hits from the song's own drum stem (analysis keeps one clean snare or clap,
   // and hat or shaker, per song) replace the noise-based sounds; pitched ones
-  // (congas, talking drum, log drum) and songs without hits stay synthesized.
+  // (congas, talking drum) and songs without hits stay synthesized.
   const HIT = { clap: "mid", snare: "mid", snap: "mid", rim: "mid", clave: "mid", shaker: "high", hat: "high", openHat: "high", tamb: "high" };
   const HIT_LEVEL = { mid: 0.5, high: 0.35 };
   const hitCache = new Map(), hitLoads = new Map(); // track id -> { mid, high } buffers / their loading promise
@@ -207,9 +190,9 @@
     loadHits(song);
     return hitCache.get(song.id);
   }
-  function play(song, name, t, v, f) {
+  function play(song, name, t, v) {
     const kind = HIT[name], buf = kind && hitsFor(song)?.[kind];
-    if (!buf) return SOUNDS[name](t, v, f);
+    if (!buf) return SOUNDS[name](t, v);
     const src = ctx.createBufferSource(), g = ctx.createGain(), len = name === "hat" ? 0.06 : buf.duration, lvl = v * HIT_LEVEL[kind];
     g.gain.setValueAtTime(lvl, t); g.gain.setValueAtTime(lvl, t + len - 0.01); g.gain.linearRampToValueAtTime(0, t + len);
     src.buffer = buf; src.connect(g).connect(out); src.start(t, 0, len);
@@ -236,7 +219,7 @@
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
     // Start a little early, because a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);
-    const level = settings.amount, vol = 0.35 + 0.65 * level / 100, f = rootHz(a.key);
+    const level = settings.amount, vol = 0.35 + 0.65 * level / 100;
     for (let k = firstStep(beats, p0); stepPos(beats, k) < p1; k++) {
       const step = (((k - kDown) % 16) + 16) % 16, bar = Math.floor((k - kDown) / 16);
       let t = st.timeAt(d, stepPos(beats, k));
@@ -246,10 +229,10 @@
       for (const p of kit.parts) {
         if (level < p.min || p.hits[step] == null) continue;
         if (fillBar && p.sound !== "shaker") continue; // the fill takes over this bar's second half
-        play(d.t, p.sound, t, p.hits[step] * vol, f * (p.notes?.[step] ?? 1));
+        play(d.t, p.sound, t, p.hits[step] * vol);
         window.beatLog.push([t, p.sound]);
       }
-      if (fillBar) { play(d.t, kit.fill.hits[step], t, 0.8 * vol, f * (step % 2 ? 1.5 : 1)); window.beatLog.push([t, kit.fill.hits[step]]); }
+      if (fillBar) { play(d.t, kit.fill.hits[step], t, 0.8 * vol); window.beatLog.push([t, kit.fill.hits[step]]); }
     }
     if (window.beatLog.length > 400) window.beatLog.splice(0, 200);
   }
@@ -262,7 +245,7 @@
   // the song drops in on a boom. Returns { tIn, stop }. Stop/Skip need stop() to
   // silence it, because it's scheduled minutes ahead.
   window.playBridge = (t0, song, drums) => {
-    const a = song.analysis, kit = KITS[genreOf(song)] ?? KITS.afrobeats, f = rootHz(a.key);
+    const kit = KITS[genreOf(song)] ?? KITS.afrobeats;
     const times = drums.beats.map(x => t0 + x - drums.beats[0]);
     const at16 = k => times[k >> 2] + (k % 4) / 4 * (times[(k >> 2) + 1] - times[k >> 2]);
     const g = ctx.createGain(); g.connect(bridgeBus);
@@ -276,7 +259,7 @@
     for (let k = 0; k < 64; k++) {
       const t = at16(k), beat = k >> 2, step = k % 16;
       if (beat >= 8 && beat < 14)
-        for (const p of kit.parts) if (p.min <= 35 && p.hits[step] != null) play(song, p.sound, t, p.hits[step] * 0.6, f * (p.notes?.[step] ?? 1));
+        for (const p of kit.parts) if (p.min <= 35 && p.hits[step] != null) play(song, p.sound, t, p.hits[step] * 0.6);
       // Snare roll: 8ths on beat 13, 16ths on 14, 32nds on 15, then silence on 16.
       const roll = beat === 12 ? k % 2 === 0 : beat === 13 || beat === 14;
       if (roll) SOUNDS.snare(t, 0.3 + 0.6 * (k - 48) / 12);
@@ -290,7 +273,7 @@
 
   setInterval(() => {
     const st = window.mixState(), now = ctx.currentTime;
-    bus.gain.value = settings.on ? 1 : 0;
+    bus.gain.value = settings.on ? 0.7 : 0; // -3 dB: under the song, not pushing it into the clipper
     if (st.current) { hitsFor(st.current.t); if (st.next) hitsFor(st.next.B.t); } // load ahead of the first note
     if (!settings.on || !st.running || !st.current) { scheduledTo = now; lastDeck = null; return; }
     const lead = time => st.next && time >= st.next.tIn ? st.next.B : st.current;
