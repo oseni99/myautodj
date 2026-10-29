@@ -262,7 +262,7 @@
     // play together) and its melody and vocals carry two beats alone while a
     // filter closes. B drops in on its downbeat as A's last notes echo away.
     // With a beat bridge, drums carry the tempo from A's to B's over 4 bars first.
-    const bridge = $("bigJump").value === "bridge";
+    const bridge = bigJumpStyle(s.t, Bs.t) === "bridge";
     const br = bridge && playBridge(tExit, s.t.analysis.bpm, Bs.t.analysis.bpm, 4, Bs.t);
     const a = n => tExit + n * bar(s.t), tIn = br ? br.tIn : a(0.5);
     fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
@@ -422,8 +422,18 @@
   // Read when each transition is set up, so a change applies from the next one not yet lined up.
   try { $("transition").value = localStorage.getItem("transition") || "dj"; } catch {}
   $("transition").onchange = () => { try { localStorage.setItem("transition", $("transition").value); } catch {} };
-  try { $("bigJump").value = localStorage.getItem("bigJump") || "echo"; } catch {}
-  $("bigJump").onchange = () => { try { localStorage.setItem("bigJump", $("bigJump").value); } catch {} };
+  try { $("bigJump").value = localStorage.getItem("bigJump") || "auto"; } catch {}
+  $("bigJump").onchange = () => { try { localStorage.setItem("bigJump", $("bigJump").value); } catch {} showSetlist(); };
+  // How a jump too big to blend is crossed. Auto bridges a jump of up to 25% between
+  // two steady grooves when the next song's kit can carry it alone (no 808, so not
+  // hip-hop or R&B); a bigger or looser jump echoes out.
+  window.bigJumpStyle = (a, b) => {
+    const choice = $("bigJump").value;
+    if (choice !== "auto") return choice;
+    const jump = Math.max(a.analysis.bpm / b.analysis.bpm, b.analysis.bpm / a.analysis.bpm) - 1;
+    const steady = a.analysis.groove !== false && b.analysis.groove !== false;
+    return jump <= 0.25 && steady && ["afrobeats", "amapiano", "house", "dancehall", "pop"].includes(genreOf(b)) ? "bridge" : "echo";
+  };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
   let setlist = { order: [], steps: [] }, setlistKey = "", songsKey = "";
@@ -432,7 +442,7 @@
   // during a mix, replan what's still to come and mark where the mix is.
   window.showSetlist = () => {
     const songs = ticked(), shape = $("shape").value, sk = shape + songs.map(t => t.id + genreOf(t)).join();
-    const key = sk + running + currentIdx;
+    const key = sk + running + currentIdx + $("bigJump").value;
     if (key === setlistKey) return;
     setlistKey = key;
     if (running && plan.length) {
