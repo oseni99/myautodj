@@ -199,7 +199,8 @@
     if (!song.analysis.hits) return Promise.resolve(null);
     if (!hitLoads.has(song.id))
       hitLoads.set(song.id, Promise.all(Object.entries(song.analysis.hits).map(async ([k, url]) => [k, await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())]))
-        .then(e => { hitCache.set(song.id, Object.fromEntries(e)); return hitCache.get(song.id); }, () => null));
+        .then(e => { hitCache.set(song.id, Object.fromEntries(e)); return hitCache.get(song.id); },
+          () => { hitLoads.delete(song.id); return null; })); // failed (helper restarting?): try again next time
     return hitLoads.get(song.id);
   };
   const hitsFor = song => (loadHits(song), hitCache.get(song.id));
