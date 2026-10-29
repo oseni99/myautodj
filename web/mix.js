@@ -213,25 +213,20 @@
   }
 
   // ---------- transitions ----------
-  // Drums for a beat bridge into Bs: 4 bars from its first bar whose drums are at
-  // least half as loud as the loudest of the next 16, rendered key-locked along the
-  // glide from bpm0 to its own tempo, so they keep their sound (no chopping).
+  // Drums for a beat bridge into Bs: 4 bars of its original drum stem (untouched;
+  // stretched drums sounded rough), from its first bar whose drums are at least
+  // half as loud as the loudest of the next 16. They play at the song's own tempo.
   // Returns { buf, beats: buffer times of its 17 beats, gain }, or null.
-  async function loadBridge(Bs, clip, bpm0) {
+  async function loadBridge(Bs, clip) {
     const a = Bs.t.analysis, d = clip.bufs.drums.getChannelData(0), sr = clip.bufs.drums.sampleRate;
     const rmsOf = (buf, x, y) => { let s = 0, n = 0; for (let j = Math.floor(x * sr); j < Math.min(buf.length, y * sr); j += 16) { s += buf[j] * buf[j]; n++; } return n ? Math.sqrt(s / n) : 0; };
     const down = a.downbeats.filter(x => x >= Bs.entry - 0.05).slice(0, 17);
     const loud = down.slice(0, -1).map((x, i) => rmsOf(d, interp(clip.inv, x), interp(clip.inv, down[i + 1])));
     const i = loud.findIndex(r => r >= 0.5 * Math.max(...loud)), beats = a.beats.filter(x => x >= down[i] - 0.01).slice(0, 17);
     if (i < 0 || beats.length < 17) return null;
-    const start = beats[0], end = beats[16] + 0.5;
     try {
-      const r = await (await fetch(`/api/tracks/${Bs.t.id}/render`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start, end, curve: [[start, bpm0 / a.bpm], [beats[16], 1], [end, 1]] }),
-      })).json();
-      const buf = await ctx.decodeAudioData(await (await fetch(r.stems.drums)).arrayBuffer());
-      const inv = r.map.map(([o, p]) => [p, o]), times = beats.map(p => interp(inv, p));
+      const res = await fetch(`/api/tracks/${Bs.t.id}/slice?stem=drums&start=${beats[0]}&end=${beats[16] + 0.5}`);
+      const buf = await ctx.decodeAudioData(await res.arrayBuffer()), times = beats.map(p => p - beats[0]);
       const rms = rmsOf(buf.getChannelData(0), times[0], times[14]);
       return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms) } : null; // the bridge's limiter catches the peaks
     } catch { return null; }
@@ -328,8 +323,8 @@
     }
     const bpms = `${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM`;
     if (m.bridge) return now < m.tExit
-      ? `Beat bridge coming: ${bpms} is too big a jump to blend, so drums will carry the tempo across 4 bars and ${B} drops in on top.`
-      : now < m.tIn ? `Beat bridge: drums ${m.B.t.analysis.bpm > m.A.t.analysis.bpm ? "speeding up" : "slowing down"} across ${bpms}. ${B} drops in on the next downbeat.` : `${B} dropped in at its own tempo.`;
+      ? `Beat bridge coming: ${bpms} is too big a jump to blend, so ${A} stops and ${B}'s own drums build for 4 bars before it drops in.`
+      : now < m.tIn ? `Beat bridge: ${B}'s drums building at ${m.B.t.analysis.bpm.toFixed(0)} BPM. It drops in after the snare roll.` : `${B} dropped in at its own tempo.`;
     if (m.style === "reset") return now < m.tExit
       ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will drop its beat for two beats and echo out as ${B} drops in.`
       : `Echo-out: ${A} echoing away, ${B} dropping in at its own tempo.`;
@@ -367,7 +362,7 @@
     next = null;
     if (isLast(currentIdx)) return;
     const clip = await loadClip(Bs);
-    const drums = A.s.style === "reset" && bigJumpStyle(A.t, Bs.t) === "bridge" ? await loadBridge(Bs, clip, A.t.analysis.bpm) : null;
+    const drums = A.s.style === "reset" && bigJumpStyle(A.t, Bs.t) === "bridge" ? await loadBridge(Bs, clip) : null;
     if (!running || A !== current) return;
     if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after

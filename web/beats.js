@@ -229,8 +229,8 @@
 
   // ---------- beat bridge ----------
   // A 4-bar build between two songs too far apart in tempo to blend: the incoming
-  // song's own drums, already rendered along the tempo glide (`drums`: { buf,
-  // beats: buffer times of its 17 beats, gain }), slightly dulled at first,
+  // song's own drums at its own tempo (`drums`: { buf, beats: buffer times of its
+  // 17 beats, gain }), slightly dulled at first,
   // opening fully over bars 1-2; its kit joins in bar 3; bar 4 is a snare roll speeding up into one
   // beat of silence, and the song drops in on a boom. Returns { tIn, stop } (stop
   // silences it: it's scheduled minutes ahead).

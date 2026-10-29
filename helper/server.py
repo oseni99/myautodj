@@ -6,6 +6,7 @@ import os
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import hashlib
+import io
 import json
 import queue
 import subprocess
@@ -18,7 +19,7 @@ import numpy as np
 import soundfile as sf
 import torch
 from fastapi import FastAPI, UploadFile, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
@@ -355,6 +356,18 @@ def render(tid: str, req: RenderRequest):
     result = stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve)
     result["render_time"] = round(time.time() - t0, 1)
     return result
+
+
+@app.get("/api/tracks/{tid}/slice")
+def stem_slice(tid: str, stem: str, start: float, end: float):
+    """A few seconds of one original stem as WAV (the beat bridge's drums), so the
+    page doesn't decode the whole 4.5-minute stem for them."""
+    if stem not in stretch.STEMS or not (DATA / tid / f"{stem}.flac").exists() or not 0 <= start < end <= start + 30:
+        raise HTTPException(404)
+    audio, sr = sf.read(DATA / tid / f"{stem}.flac", dtype="float32", start=int(start * SR), stop=int(end * SR))
+    buf = io.BytesIO()
+    sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
+    return Response(buf.getvalue(), media_type="audio/wav")
 
 
 @app.get("/api/tracks/{tid}")
