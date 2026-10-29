@@ -15,7 +15,16 @@
 
   const master = ctx.createDynamicsCompressor(); // stops two songs together from clipping
   master.threshold.value = -6; master.ratio.value = 8;
-  master.connect(ctx.destination);
+  // The compressor is too slow for single drum hits, so a soft clipper is the last
+  // stage: untouched below 0.8, peaks rounded smoothly toward 1 instead of hard-clipped.
+  const ceiling = ctx.createWaveShaper(), pre = ctx.createGain();
+  pre.gain.value = 0.5; // the curve spans inputs -2..2
+  ceiling.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+    const x = 4 * i / 4096 - 2, a = Math.abs(x);
+    return Math.sign(x) * (a < 0.8 ? a : 0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2));
+  });
+  ceiling.oversample = "4x";
+  master.connect(pre).connect(ceiling).connect(ctx.destination);
 
   const cache = new Map();
   let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false, startId = 0;
@@ -224,7 +233,7 @@
       const buf = await ctx.decodeAudioData(await (await fetch(r.stems.drums)).arrayBuffer());
       const inv = r.map.map(([o, p]) => [p, o]), times = beats.map(p => interp(inv, p));
       const rms = rmsOf(buf.getChannelData(0), times[0], times[14]);
-      return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms) } : null; // -12 dB RMS after the bridge bus
+      return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms) } : null; // the bridge's limiter catches the peaks
     } catch { return null; }
   }
 
@@ -523,6 +532,7 @@
   // For the beat layer (beats.js).
   window.mixState = () => ({ running, current, next, posAt, timeAt });
   window.mixMaster = master;
+  window.mixOutput = ceiling; // the very end of the chain, for level checks
 
   setInterval(() => {
     if (!running || !current) return;

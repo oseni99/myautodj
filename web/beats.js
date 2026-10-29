@@ -15,9 +15,13 @@
   const bus = ctx.createGain();
   bus.connect(window.mixMaster);
   // A beat bridge has its own output, so it plays even with the beat layer off.
-  const bridgeBus = ctx.createGain();
-  bridgeBus.gain.value = 2; // drums alone need ~6 dB more to sit level with the songs either side
-  bridgeBus.connect(window.mixMaster);
+  // A fast limiter clamps the drum hits, so the bridge sits at a full level without
+  // clipping (drums alone are all peaks), then +6 dB to sit level with the songs.
+  const bridgeBus = ctx.createDynamicsCompressor();
+  bridgeBus.threshold.value = -14; bridgeBus.knee.value = 0;
+  bridgeBus.ratio.value = 20; bridgeBus.attack.value = 0; bridgeBus.release.value = 0.08;
+  const bridgeOut = ctx.createGain(); bridgeOut.gain.value = 2;
+  bridgeBus.connect(bridgeOut).connect(window.mixMaster);
   let out = bus; // where new sounds go
 
   // A gain envelope: quick attack, exponential decay. Returns the gain node.
@@ -226,8 +230,8 @@
   // ---------- beat bridge ----------
   // A 4-bar build between two songs too far apart in tempo to blend: the incoming
   // song's own drums, already rendered along the tempo glide (`drums`: { buf,
-  // beats: buffer times of its 17 beats, gain }), under a filter that opens over
-  // bars 1-3; its kit joins in bar 3; bar 4 is a snare roll speeding up into one
+  // beats: buffer times of its 17 beats, gain }), slightly dulled at first,
+  // opening fully over bars 1-2; its kit joins in bar 3; bar 4 is a snare roll speeding up into one
   // beat of silence, and the song drops in on a boom. Returns { tIn, stop } (stop
   // silences it: it's scheduled minutes ahead).
   window.playBridge = (t0, song, drums) => {
@@ -236,7 +240,7 @@
     const at16 = k => times[k >> 2] + (k % 4) / 4 * (times[(k >> 2) + 1] - times[k >> 2]);
     const g = ctx.createGain(); g.connect(bridgeBus);
     const tone = ctx.createBiquadFilter(); tone.type = "lowpass"; tone.connect(g);
-    tone.frequency.setValueAtTime(900, t0); tone.frequency.exponentialRampToValueAtTime(18000, times[12]);
+    tone.frequency.setValueAtTime(4000, t0); tone.frequency.exponentialRampToValueAtTime(18000, times[8]);
     const src = ctx.createBufferSource(), e = ctx.createGain();
     src.buffer = drums.buf;
     e.gain.setValueAtTime(drums.gain, t0); e.gain.setValueAtTime(drums.gain, times[14] - 0.03); e.gain.linearRampToValueAtTime(0, times[14]);
@@ -252,7 +256,7 @@
       if (beat === 14) SOUNDS.snare(t + (at16(k + 1) - t) / 2, 0.3 + 0.6 * (k - 47.5) / 12);
     }
     riser(times[12], times[15], 0.8, false);
-    SOUNDS.boom(times[16], 1);
+    SOUNDS.boom(times[16], 0.5);
     out = bus;
     return { tIn: times[16], stop: () => { try { src.stop(); } catch {} g.disconnect(); } };
   };
