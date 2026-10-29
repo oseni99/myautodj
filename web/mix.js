@@ -261,9 +261,11 @@
     // Reset (echo-out): A's beat drops out on the downbeat (two tempos never
     // play together) and its melody and vocals carry two beats alone while a
     // filter closes. B drops in on its downbeat as A's last notes echo away.
-    // With a beat bridge, drums carry the tempo from A's to B's over 4 bars first.
-    const bridge = bigJumpStyle(s.t, Bs.t) === "bridge";
-    const br = bridge && playBridge(tExit, s.t.analysis.bpm, Bs.t.analysis.bpm, 4, Bs.t);
+    // With a beat bridge, B's own drums carry the tempo from A's to B's over 4 bars
+    // first (or, with no drum bar to chop, it's a plain echo-out after all).
+    const br = bigJumpStyle(s.t, Bs.t) === "bridge" &&
+      playBridge(tExit, s.t.analysis.bpm, Bs.t.analysis.bpm, Bs.t, { buf: clipB.bufs.drums, at: pos => interp(clipB.inv, pos), from: Bs.entry });
+    const bridge = !!br;
     const a = n => tExit + n * bar(s.t), tIn = br ? br.tIn : a(0.5);
     fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
     fade(A, "other", a(0.5), a(0.75), 0); fade(A, "vocals", a(0.5), a(0.75), 0);

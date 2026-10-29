@@ -16,7 +16,7 @@
   bus.connect(window.mixMaster);
   // A beat bridge has its own output, so it plays even with the beat layer off.
   const bridgeBus = ctx.createGain();
-  bridgeBus.gain.value = 2; // alone, the kit needs ~6 dB more to sit level with the songs either side
+  bridgeBus.gain.value = 2; // drums alone need ~6 dB more to sit level with the songs either side
   bridgeBus.connect(window.mixMaster);
   let out = bus; // where new sounds go
 
@@ -53,6 +53,9 @@
     openHat: (t, v) => hiss(t, 0.3, env(t, v * 0.25, 0.22, 0.002), "highpass", 8000, 0.7),
     snap: (t, v) => hiss(t, 0.03, env(t, v * 0.55, 0.02, 0.001), "bandpass", 2600, 3),
     tamb: (t, v) => { hiss(t, 0.12, env(t, v * 0.3, 0.09, 0.003), "bandpass", 9000, 1.5); osc("sine", t, 6500, 6500, 0, 0.06, env(t, v * 0.06, 0.05)); },
+    snare: (t, v) => { hiss(t, 0.15, env(t, v * 0.5, 0.12), "bandpass", 1800, 0.8); osc("triangle", t, 220, 160, 0.03, 0.1, env(t, v * 0.3, 0.08)); },
+    // Drop impact: a deep pitch-falling boom with a burst of air.
+    boom: (t, v) => { osc("sine", t, 70, 32, 0.6, 1.4, env(t, v, 1.2, 0.003)); hiss(t, 0.5, env(t, v * 0.35, 0.4), "lowpass", 3000); },
     clap: (t, v) => { for (const d of [0, 0.011, 0.023]) hiss(t + d, 0.05, env(t + d, v * 0.5, d === 0.023 ? 0.14 : 0.01), "bandpass", 1400, 1.2); },
     // Talking drum: a pitch bend up (squeeze) or down (release).
     talkUp: (t, v) => osc("triangle", t, 140, 230, 0.12, 0.3, env(t, v * 0.5, 0.25)),
@@ -68,12 +71,13 @@
   };
 
   // Rising noise sweep from t0 to t1, then an impact on t1 (the groove swap).
-  function riser(t0, t1, v) {
+  function riser(t0, t1, v, impact = true) {
     const g = ctx.createGain(); g.connect(out);
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35 * v, t1 - 0.02);
     g.gain.linearRampToValueAtTime(0, t1);
     const f = hiss(t0, t1 - t0, g, "bandpass", 400, 3);
     f.frequency.setValueAtTime(400, t0); f.frequency.exponentialRampToValueAtTime(7000, t1);
+    if (!impact) return;
     SOUNDS.kick(t1, v);
     hiss(t1, 0.6, env(t1, 0.4 * v, 0.5), "lowpass", 5000);
   }
@@ -220,29 +224,67 @@
   }
 
   // ---------- beat bridge ----------
-  // Drums alone between two songs too far apart in tempo to blend: `bars` bars in
-  // the incoming song's kit, plus a kick, gliding from bpm0 to bpm1, with a fill and
-  // riser into the next song. Returns the downbeat the song drops in on, and a
-  // stop() that silences the bridge (it's scheduled ahead, so Stop/Skip need it).
-  const KICK = { hiphop: { 0: 1, 7: .6, 10: .8 }, rnb: { 0: 1, 7: .6, 10: .8 } }, FOUR = { 0: 1, 4: .9, 8: 1, 12: .9 };
-  window.playBridge = (t0, bpm0, bpm1, bars, song) => {
-    const genre = genreOf(song), kit = KITS[genre] ?? KITS.afrobeats, kick = KICK[genre] ?? FOUR, f = rootHz(song.analysis.key);
-    const beats = 4 * bars, times = [t0];
+  // A 4-bar build between two songs too far apart in tempo to blend, gliding from
+  // bpm0 to bpm1: the incoming song's own drums, chopped into 16ths, under a
+  // filter that opens over bars 1-3; its kit joins in bar 3; bar 4 is a snare roll
+  // speeding up into one beat of silence, and the song drops in on a boom.
+  // `drums`: { buf, at(pos) -> buffer seconds, from: song position }.
+  // Returns { tIn, stop } (stop silences it: it's scheduled minutes ahead), or
+  // null when the song has no bar of drums to chop.
+  window.playBridge = (t0, bpm0, bpm1, song, drums) => {
+    const a = song.analysis, slices = drumBar(a, drums);
+    if (!slices) return null;
+    const kit = KITS[genreOf(song)] ?? KITS.afrobeats, f = rootHz(a.key), beats = 16, times = [t0];
     for (let i = 0; i < beats; i++) times.push(times[i] + 60 / (bpm0 + (bpm1 - bpm0) * (i + 0.5) / beats));
+    const at16 = k => times[k >> 2] + (k % 4) / 4 * (times[(k >> 2) + 1] - times[k >> 2]);
     const g = ctx.createGain(); g.connect(bridgeBus);
+    const tone = ctx.createBiquadFilter(); tone.type = "lowpass"; tone.connect(g);
+    tone.frequency.setValueAtTime(900, t0); tone.frequency.exponentialRampToValueAtTime(18000, times[12]);
     out = g;
     for (let k = 0; k < 4 * beats; k++) {
-      const b = Math.floor(k / 4), t = times[b] + (k % 4) / 4 * (times[b + 1] - times[b]), step = k % 16;
-      const fill = b >= beats - 4 && kit.fill?.hits[step]; // last bar
-      if (kick[step]) SOUNDS.kick(t, kick[step]);
-      for (const p of kit.parts)
-        if (p.hits[step] != null && !(fill && p.sound !== "shaker")) SOUNDS[p.sound](t, p.hits[step] * 0.8, f * (p.notes?.[step] ?? 1));
-      if (fill) SOUNDS[fill](t, 0.7, f);
+      const t = at16(k), beat = k >> 2, step = k % 16;
+      if (beat < 14) chop(drums, slices, step, t, at16(k + 1) - t, tone);
+      if (beat >= 8 && beat < 14)
+        for (const p of kit.parts) if (p.min <= 35 && p.hits[step] != null) SOUNDS[p.sound](t, p.hits[step] * 0.6, f * (p.notes?.[step] ?? 1));
+      // Snare roll: 8ths on beat 13, 16ths on 14, 32nds on 15, then silence on 16.
+      const roll = beat === 12 ? k % 2 === 0 : beat === 13 || beat === 14;
+      if (roll) SOUNDS.snare(t, 0.3 + 0.6 * (k - 48) / 12);
+      if (beat === 14) SOUNDS.snare(t + (at16(k + 1) - t) / 2, 0.3 + 0.6 * (k - 47.5) / 12);
     }
-    riser(times[beats - 4], times[beats], 0.7);
+    riser(times[12], times[15], 0.8, false);
+    SOUNDS.boom(times[beats], 1);
     out = bus;
     return { tIn: times[beats], stop: () => g.disconnect() };
   };
+
+  // The first bar from `from` whose drums are at least half as loud as the loudest
+  // of the next 16 bars: buffer offsets of its 16ths (and end), and the gain that
+  // brings it to -12 dB RMS (before the bus's +6 dB), so every song's chop hits alike.
+  function drumBar(a, { buf, at, from }) {
+    const d = buf.getChannelData(0), sr = buf.sampleRate, down = a.downbeats.filter(x => x >= from - 0.05).slice(0, 17);
+    if (down.length < 2) return null;
+    const rms = down.slice(0, -1).map((x, i) => {
+      const s = Math.floor(at(x) * sr), e = Math.min(d.length, Math.floor(at(down[i + 1]) * sr));
+      let sum = 0; for (let j = s; j < e; j += 16) sum += d[j] * d[j];
+      return sum / Math.max(1, (e - s) / 16);
+    });
+    const top = Math.max(...rms);
+    if (!(top > 1e-6)) return null;
+    const i = rms.findIndex(r => r >= 0.5 * top), q = a.beats.filter(x => x >= down[i] - 0.01).slice(0, 5);
+    if (q.length < 5) return null;
+    const offsets = Array.from({ length: 17 }, (_, k) => at(k === 16 ? q[4] : q[k >> 2] + (k % 4) / 4 * (q[(k >> 2) + 1] - q[k >> 2])));
+    return { offsets, gain: Math.min(8, 10 ** (-18 / 20) / Math.sqrt(rms[i])) };
+  }
+
+  // One 16th of the chopped bar at time t, cut short (with a tiny fade) if the
+  // bridge's 16th is shorter than the original.
+  function chop(drums, { offsets, gain }, step, t, dur, dest) {
+    const len = Math.min(dur, offsets[step + 1] - offsets[step]), src = ctx.createBufferSource(), e = ctx.createGain();
+    src.buffer = drums.buf;
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(gain, t + 0.002);
+    e.gain.setValueAtTime(gain, t + len - 0.006); e.gain.linearRampToValueAtTime(0, t + len);
+    src.connect(e).connect(dest); src.start(t, offsets[step], len + 0.01);
+  }
 
   setInterval(() => {
     const st = window.mixState(), now = ctx.currentTime;
