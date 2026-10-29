@@ -454,15 +454,15 @@
   $("transition").onchange = () => { try { localStorage.setItem("transition", $("transition").value); } catch {} };
   try { $("bigJump").value = localStorage.getItem("bigJump") || "auto"; } catch {}
   $("bigJump").onchange = () => { try { localStorage.setItem("bigJump", $("bigJump").value); } catch {} showSetlist(); };
-  // How a jump too big to blend is crossed. Auto bridges a jump of up to 25% between
-  // two steady grooves when the next song's kit can carry it alone (no 808, so not
-  // hip-hop or R&B); a bigger or looser jump echoes out.
+  // How a jump too big to blend is crossed. Auto bridges between two steady grooves
+  // when the next song's drums can carry a build alone (no 808, so not hip-hop or
+  // R&B); otherwise it echoes out. The bridge plays at the next song's own tempo, so
+  // the size of the jump doesn't matter.
   window.bigJumpStyle = (a, b) => {
     const choice = $("bigJump").value;
     if (choice !== "auto") return choice;
-    const jump = Math.max(a.analysis.bpm / b.analysis.bpm, b.analysis.bpm / a.analysis.bpm) - 1;
     const steady = a.analysis.groove !== false && b.analysis.groove !== false;
-    return jump <= 0.25 && steady && ["afrobeats", "amapiano", "house", "dancehall", "pop"].includes(genreOf(b)) ? "bridge" : "echo";
+    return steady && ["afrobeats", "amapiano", "house", "dancehall", "pop"].includes(genreOf(b)) ? "bridge" : "echo";
   };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
