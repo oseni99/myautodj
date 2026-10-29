@@ -215,7 +215,7 @@
   // Schedule every 16th step of deck d's grid that falls in [from, to).
   function scheduleSteps(st, d, from, to) {
     const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
-    if (a.groove === false || !kit) return; // no steady beat to play along to, or no kit for this genre
+    if (a.groove === false || !kit || !layerFits(d.t)) return; // no steady beat, no kit for this genre, or already too loud
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
     // Start a little early, because a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);

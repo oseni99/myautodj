@@ -8,6 +8,10 @@
 (() => {
   const BLEND_BARS = 16;   // length of a full stem blend (blendShape may halve it)
   const TARGET_LUFS = -9;   // every song is turned up or down to this loudness (boost capped at +6 dB)
+  window.boostDb = t => Math.min(6, TARGET_LUFS - t.analysis.lufs);
+  // The beat layer stays out of a song that already peaks past +3.5 dB after its
+  // boost: it's pushing the soft clipper, and more drums only distort it.
+  window.layerFits = t => t.analysis.true_peak == null || t.analysis.true_peak + boostDb(t) <= 3.5;
   // Bars a transition runs after the exit downbeat.
   const tail = (style, blendBars) => ({ blend: blendBars, reset: 4, fade: 8 })[style];
   // Bars a song takes to ride to (or settle from) a shared tempo. At most 32, and at most a third of the song.
@@ -186,8 +190,8 @@
   function startDeck(s, clip, when, pos, level) {
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass"; filter.frequency.value = 20000; filter.connect(master);
-    const trim = ctx.createGain(), lufs = s.t.analysis.lufs;
-    trim.gain.value = lufs == null ? 1 : 10 ** (Math.min(6, TARGET_LUFS - lufs) / 20);
+    const trim = ctx.createGain();
+    trim.gain.value = s.t.analysis.lufs == null ? 1 : 10 ** (boostDb(s.t) / 20);
     trim.connect(filter);
     const bufOffset = interp(clip.inv, pos);
     // A low cut on the drums, which the DJ blend uses to take out the kick and keep the hats.
@@ -480,7 +484,7 @@
   // during a mix, replan what's still to come and mark where the mix is.
   window.showSetlist = () => {
     const songs = ticked(), shape = $("shape").value, sk = shape + songs.map(t => t.id + genreOf(t)).join();
-    const key = sk + running + currentIdx + $("bigJump").value;
+    const key = sk + running + currentIdx + $("bigJump").value + $("beatsOn").checked;
     if (key === setlistKey) return;
     setlistKey = key;
     if (running && plan.length) {
@@ -495,7 +499,7 @@
       ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;
     const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
-      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}</span>` +
+      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
@@ -541,6 +545,7 @@
     if (!running || !current) return;
     const now = ctx.currentTime, cur = current, pos = posAt(cur, now);
     let line = `Playing: ${name(cur.t)} (${bpmAt(cur, now).toFixed(1)} BPM) at ${fmt(pos)}`;
+    if ($("beatsOn").checked && !layerFits(cur.t)) line += " · beat layer resting (this song is already very loud)";
     if (next) {
       line += now < next.tRide
         ? ` · Next: ${name(next.B.t)} (${next.B.t.analysis.bpm} BPM), ${{ blend: "tempo ride", reset: "echo-out", fade: "crossfade" }[next.style]} starts in ${fmt(next.tRide - now)}`
