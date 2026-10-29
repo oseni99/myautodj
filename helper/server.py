@@ -384,11 +384,14 @@ def render(tid: str, req: RenderRequest):
 
 @app.get("/api/tracks/{tid}/slice")
 def stem_slice(tid: str, stem: str, start: float, end: float):
-    """A few seconds of one original stem as WAV (the beat bridge's drums), so the
-    page doesn't decode the whole 4.5-minute stem for them."""
-    if stem not in stretch.STEMS or not (DATA / tid / f"{stem}.flac").exists() or not 0 <= start < end <= start + 30:
+    """A few seconds of original stems, mixed, as WAV (the beat bridge's drums, plus
+    the bass for hip-hop's 808), so the page doesn't decode whole 4.5-minute stems.
+    `stem` is one name or several joined by commas."""
+    stems = stem.split(",")
+    if any(s not in stretch.STEMS or not (DATA / tid / f"{s}.flac").exists() for s in stems) or not 0 <= start < end <= start + 30:
         raise HTTPException(404)
-    audio, sr = sf.read(DATA / tid / f"{stem}.flac", dtype="float32", start=int(start * SR), stop=int(end * SR))
+    reads = [sf.read(DATA / tid / f"{s}.flac", dtype="float32", start=int(start * SR), stop=int(end * SR)) for s in stems]
+    audio, sr = sum(r[0] for r in reads), reads[0][1]
     buf = io.BytesIO()
     sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
     return Response(buf.getvalue(), media_type="audio/wav")

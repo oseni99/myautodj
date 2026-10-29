@@ -218,8 +218,8 @@
   }
 
   // ---------- transitions ----------
-  // Drums for a beat bridge into Bs. It takes 4 bars of the original drum stem, from
-  // the first bar whose drums are at least half as loud as the loudest of the next 16.
+  // Drums for a beat bridge into Bs. It takes the first 4 bars in a row of the
+  // original drum stem that are each at least half as loud as the loudest of the next 16.
   // They play untouched at the song's own tempo, because stretched drums sounded rough.
   // Returns { buf, beats: buffer times of its 17 beats, gain }, or null.
   async function loadBridge(Bs, clip) {
@@ -231,10 +231,14 @@
     };
     const down = a.downbeats.filter(x => x >= Bs.entry - 0.05).slice(0, 17);
     const loud = down.slice(0, -1).map((x, i) => rmsOf(d, interp(clip.inv, x), interp(clip.inv, down[i + 1])));
-    const i = loud.findIndex(r => r >= 0.5 * Math.max(...loud)), beats = a.beats.filter(x => x >= down[i] - 0.01).slice(0, 17);
+    // Four bars in a row that are all loud: trap beats often drop out for a bar.
+    const top = Math.max(...loud), ok = r => r >= 0.5 * top;
+    const run = loud.findIndex((r, j) => j + 4 <= loud.length && loud.slice(j, j + 4).every(ok));
+    const i = run >= 0 ? run : loud.findIndex(ok), beats = a.beats.filter(x => x >= down[i] - 0.01).slice(0, 17);
     if (i < 0 || beats.length < 17) return null;
     try {
-      const res = await fetch(`/api/tracks/${Bs.t.id}/slice?stem=drums&start=${beats[0]}&end=${beats[16] + 0.5}`);
+      const stems = ["hiphop", "rnb"].includes(genreOf(Bs.t)) ? "drums,bass" : "drums"; // hip-hop's 808 kick is in the bass stem
+      const res = await fetch(`/api/tracks/${Bs.t.id}/slice?stem=${stems}&start=${beats[0]}&end=${beats[16] + 0.5}`);
       const buf = await ctx.decodeAudioData(await res.arrayBuffer()), times = beats.map(p => p - beats[0]);
       const rms = rmsOf(buf.getChannelData(0), times[0], times[14]);
       return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms) } : null; // the bridge's limiter catches the peaks
@@ -482,14 +486,14 @@
   try { $("bigJump").value = localStorage.getItem("bigJump") || "auto"; } catch {}
   $("bigJump").onchange = () => { try { localStorage.setItem("bigJump", $("bigJump").value); } catch {} showSetlist(); };
   // How a jump too big to blend is crossed. Auto bridges between two steady grooves
-  // when the next song's drums can carry a build alone (no 808, so not hip-hop or
-  // R&B); otherwise it echoes out. The bridge plays at the next song's own tempo, so
-  // the size of the jump doesn't matter.
+  // into any genre with a kit (hip-hop and R&B bridges bring their 808 from the
+  // bass stem); otherwise it echoes out. The bridge plays at the next song's own
+  // tempo, so the size of the jump doesn't matter.
   window.bigJumpStyle = (a, b) => {
     const choice = $("bigJump").value;
     if (choice !== "auto") return choice;
     const steady = a.analysis.groove !== false && b.analysis.groove !== false;
-    return steady && ["afrobeats", "amapiano", "house", "dancehall", "pop"].includes(genreOf(b)) ? "bridge" : "echo";
+    return steady && genreOf(b) !== "other" ? "bridge" : "echo";
   };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
