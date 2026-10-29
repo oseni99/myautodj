@@ -109,11 +109,12 @@
       parts: [
         { sound: "hat", min: 0, hits: { 0: .7, 2: .4, 4: .6, 6: .4, 8: .7, 10: .4, 12: .6, 14: .4 } },
         { sound: "clap", min: 35, hits: { 4: .5, 12: .6 } }, // backbeat on 2 and 4
-        { sound: "hat", min: 60, hits: { 13: .35, 15: .45 } }, // trap-style pickups
-        { sound: "rim", min: 60, hits: { 7: .35 } },
+        { sound: "hat", min: 60, hits: { 1: .25, 3: .3, 5: .25, 7: .3, 9: .25, 11: .3, 13: .35, 15: .45 } }, // trap 16th hats
+        { sound: "openHat", min: 60, hits: { 6: .35 } },
+        { sound: "rim", min: 60, hits: { 7: .35, 15: .3 } },
       ],
-      // Hi-hat roll into the next phrase
-      fill: { min: 80, hits: { 8: "hat", 9: "hat", 10: "hat", 11: "hat", 12: "hat", 13: "hat", 14: "hat", 15: "hat" } },
+      // A hi-hat roll with two claps into the next phrase
+      fill: { min: 80, hits: { 8: "hat", 9: "hat", 10: "hat", 11: "hat", 12: "clap", 13: "hat", 14: "clap", 15: "hat" } },
     },
     rnb: {
       swing: 0.15,
