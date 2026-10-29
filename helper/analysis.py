@@ -254,7 +254,7 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
     if genre.from_text(tag):
         g, why = genre.from_text(tag), f"file tag '{tag}'"
     elif found:
-        g, why = found[0], f"'{found[1]}' on Apple Music"
+        g, why = found[0], f"'{found[1]}' on {found[2] if len(found) > 2 else 'Apple Music'}"
         if g == "house" and log_drum:
             g, why = "amapiano", why + ", with amapiano's log-drum bass"
     elif log_drum:

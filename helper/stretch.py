@@ -5,6 +5,7 @@ faster), linear between them. Pitch stays the same however the tempo moves.
 """
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +17,7 @@ import soundfile as sf
 SR = 44100
 STEMS = ("drums", "bass", "other", "vocals")
 MAP_STEP = 0.25  # seconds of song between time-map key frames
+CACHE_CAP = 2 * 1024 ** 3  # bytes of renders kept across all songs, least recently used dropped first
 
 
 def _out_times(curve: list, start: float, end: float, step: float) -> tuple[np.ndarray, np.ndarray]:
@@ -56,6 +58,24 @@ def render(folder: Path, url_base: str, start: float, end: float, curve: list) -
         with ThreadPoolExecutor(len(STEMS)) as pool:
             list(pool.map(lambda s: _render_stem(folder / f"{s}.flac", out_dir / f"{s}.flac", start, end, pos, out), STEMS))
         meta.write_text(json.dumps({"map": [[round(o, 4), round(p, 4)] for o, p in zip(out, pos)]}))
+    else:
+        meta.touch()  # used again: keep it over older renders
+    prune(folder.parent)
     result = json.loads(meta.read_text())
     result["stems"] = {s: f"{url_base}/stretched/{key}/{s}.flac" for s in STEMS}
     return result
+
+
+def prune(data: Path, cap: int = CACHE_CAP) -> None:
+    """Delete the least recently used renders (of all songs under `data`) until the rest fit in `cap`.
+
+    A render without its map.json is still being written, so it is left alone.
+    """
+    done = sorted((m.parent for m in data.glob("*/stretched/*/map.json")), key=lambda d: (d / "map.json").stat().st_mtime)
+    sizes = {d: sum(f.stat().st_size for f in d.iterdir()) for d in done}
+    total = sum(sizes.values())
+    for d in done:
+        if total <= cap:
+            break
+        shutil.rmtree(d, ignore_errors=True)
+        total -= sizes[d]

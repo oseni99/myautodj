@@ -131,7 +131,7 @@ async function refresh() {
     if (sel && sel.id === t.id) tr.className = "sel";
     tr.innerHTML = `
       <td>${t.status === "ready" ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
-      <td>${esc(t.title)}</td>
+      <td>${esc(t.title)} <button class="del" title="Move this song to the Trash">Delete</button></td>
       <td class="${t.status === "error" ? "err" : ""}">${t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
       <td>${a.bpm ?? "–"}${a.tempo_note ? `<br><span class=muted>${a.raw_bpm} ${a.tempo_note}</span>` : ""}${a.beat_error_ms != null ? `<br><span class=muted>beat grid ±${a.beat_error_ms}ms ${a.beat_error_ms < 15 ? "(steady)" : "(loose)"}</span>` : ""}</td>
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
@@ -142,6 +142,16 @@ async function refresh() {
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");
     if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); savePicks(); window.showSetlist?.(); };
+    tr.querySelector("button.del").onclick = async e => {
+      e.stopPropagation();
+      const st = window.mixState?.();
+      if (st?.running && (st.current?.t.id === t.id || st.next?.B.t.id === t.id))
+        return alert("This song is playing or lined up next in the mix. Stop the mix first.");
+      if (!confirm(`Move "${t.title}" to the Trash?\n\nIts stems and analysis are deleted too (rebuilt if you add it again).`)) return;
+      const r = await fetch(`/api/tracks/${t.id}`, { method: "DELETE" });
+      if (!r.ok) alert((await r.json()).detail ?? "Couldn't delete it.");
+      refresh();
+    };
     const gs = tr.querySelector("select.genre");
     if (gs) gs.onclick = e => e.stopPropagation();
     if (gs) gs.onchange = async e => {

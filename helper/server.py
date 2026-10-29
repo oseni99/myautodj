@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -230,7 +231,29 @@ def _library_watcher() -> None:
 
 
 _adopt_existing()
+stretch.prune(DATA)
 threading.Thread(target=_library_watcher, daemon=True).start()
+
+
+@app.delete("/api/tracks/{tid}")
+def delete_track(tid: str):
+    """Remove a song: its file goes to the Trash (so it can be put back), and its
+    analysis, stems and renders are deleted (rebuilt if it's ever added again)."""
+    if not _meta_path(tid).exists():
+        raise HTTPException(404)
+    meta = _read_meta(tid)
+    if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
+        raise HTTPException(409, "Still being analysed. Try again once it's ready.")
+    with _lib_lock:
+        lp = meta.get("library_path")
+        if lp and Path(lp).exists():
+            trash = Path.home() / ".Trash" / Path(lp).name
+            if trash.exists():
+                trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
+            shutil.move(lp, trash)
+            _seen.pop(lp, None)
+        shutil.rmtree(DATA / tid)
+    return {"deleted": tid}
 
 
 @app.post("/api/tracks")
