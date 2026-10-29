@@ -203,7 +203,10 @@
           () => { setTimeout(() => hitLoads.delete(song.id), 5000); return null; })); // failed (helper restarting?): retry in 5 s, not every tick
     return hitLoads.get(song.id);
   };
-  const hitsFor = song => (loadHits(song), hitCache.get(song.id));
+  function hitsFor(song) {
+    loadHits(song);
+    return hitCache.get(song.id);
+  }
   function play(song, name, t, v, f) {
     const kind = HIT[name], buf = kind && hitsFor(song)?.[kind];
     if (!buf) return SOUNDS[name](t, v, f);

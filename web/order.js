@@ -18,8 +18,10 @@ window.tempoMatch = (a, b) => [1, 0.5, 2]
 // How a blend between two songs is sized. A short song (under 2:30) or a slow
 // tempo (16 bars over 45 s) gets an 8-bar blend instead of 16, and a short song
 // may be stretched 5% instead of 8%, so it still mostly plays as itself.
+// Seconds of a song the mix can use: the whole song, or the first 4.5 minutes that have stems.
+window.playable = t => Math.min(t.analysis.duration, t.stem_seconds ?? t.analysis.duration);
+
 window.blendShape = (a, b) => {
-  const playable = t => Math.min(t.analysis.duration, t.stem_seconds ?? t.analysis.duration);
   const short = Math.min(playable(a), playable(b)) < 150, stretch = short ? 0.05 : 0.08;
   return { bars: short || 16 * 240 / a.analysis.bpm > 45 ? 8 : 16, maxGap: Math.log((1 + stretch) / (1 - stretch)) };
 };
@@ -119,9 +121,12 @@ window.planOrder = (() => {
     const steps = order.slice(1).map((b, i) => {
       const a = order[i], c = stepCost(a, b, shape, E), de = E.get(b.id) - E.get(a.id);
       const loose = [a, b].find(t => t.analysis.groove === false); // the mixer crossfades these, whatever the tempo
+      const how = loose ? `crossfade (${loose.analysis.groove_note})`
+        : c.blend ? `blend${c.f === 1 ? "" : c.f < 1 ? " (half time)" : " (double time)"}`
+        : `${window.bigJumpStyle?.(a, b) === "bridge" ? "beat bridge" : "echo-out"} (too far to blend${bridge(a, b)})`;
       return {
         blend: c.blend && !loose,
-        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${loose ? `crossfade (${loose.analysis.groove_note})` : c.blend ? `blend${c.f === 1 ? "" : c.f < 1 ? " (half time)" : " (double time)"}` : `${window.bigJumpStyle?.(a, b) === "bridge" ? "beat bridge" : "echo-out"} (too far to blend${bridge(a, b)})`}` +
+        note: `${a.analysis.bpm.toFixed(0)}→${b.analysis.bpm.toFixed(0)} BPM ${how}` +
           ` · ${keyWord(c.key)} (${a.analysis.camelot}→${b.analysis.camelot})` +
           ` · energy ${Math.abs(de) < 0.03 ? "level" : de > 0 ? "up" : "down"}` +
           (genreOf(a) !== genreOf(b) ? ` · ${genreOf(a)} → ${genreOf(b)}` : ""),

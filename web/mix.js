@@ -11,7 +11,7 @@
   // Bars a transition runs after the exit downbeat.
   const tail = (style, blendBars) => ({ blend: blendBars, reset: 4, fade: 8 })[style];
   // Bars a song takes to ride to (or settle from) a shared tempo. At most 32, and at most a third of the song.
-  const rideBars = t => Math.max(4, Math.min(32, 4 * Math.floor(Math.min(t.analysis.duration, t.stem_seconds) / 3 / bar(t) / 4)));
+  const rideBars = t => Math.max(4, Math.min(32, 4 * Math.floor(playable(t) / 3 / bar(t) / 4)));
 
   const master = ctx.createDynamicsCompressor(); // stops two songs together from clipping
   master.threshold.value = -6; master.ratio.value = 8;
@@ -71,7 +71,7 @@
   // won't be cut off mid-word (phrase starts preferred, up to ~48 s earlier at any tempo).
   function exitPoint(t, style, min, blendBars = BLEND_BARS) {
     const a = t.analysis, b = bar(t), need = tail(style, blendBars) * b;
-    const limit = Math.min(a.duration, t.stem_seconds) - 1;
+    const limit = playable(t) - 1;
     let ex = a.exit?.time;
     const capped = ex != null;
     if (ex == null || ex + need > limit) {
@@ -132,9 +132,9 @@
       s.inEnd = s.entry + (i > 0 ? tail(p[i - 1].style, p[i - 1].blendBars) * b : 0);
       s.settleEnd = s.rin === 1 ? s.inEnd : s.inEnd + rideBars(s.t) * b;
       // Play at least 8 bars after coming in, unless the song is too short for that.
-      let min = Math.min(s.inEnd + 8 * b, Math.min(s.t.analysis.duration, s.t.stem_seconds) - 1 - tail(s.style, s.blendBars) * b);
+      let min = Math.min(s.inEnd + 8 * b, playable(s.t) - 1 - tail(s.style, s.blendBars) * b);
       if (i === live?.keep && live.from != null && i + 1 < p.length) {
-        const limit = Math.min(s.t.analysis.duration, s.t.stem_seconds) - 1, from = live.from;
+        const limit = playable(s.t) - 1, from = live.from;
         min = Math.max(min, from + (s.style === "blend" ? rideBars(s.t) : 0) * b);
         if (s.style === "blend" && exitPoint(s.t, "blend", min, s.blendBars) + s.blendBars * b > limit) {
           // There's no room left for a tempo ride, so echo out instead.
@@ -145,7 +145,7 @@
         s.late = s.style !== "blend" && exitPoint(s.t, s.style, min) + tail(s.style) * b > limit; // the next song starts after this one ends
       }
       if (i === p.length - 1 || s.late) {
-        s.end = Math.min(s.t.analysis.duration, s.t.stem_seconds);
+        s.end = playable(s.t);
         s.settleEnd = Math.min(s.settleEnd, s.end);
         s.curve = [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.end, 1]];
       } else {
@@ -220,7 +220,11 @@
   // Returns { buf, beats: buffer times of its 17 beats, gain }, or null.
   async function loadBridge(Bs, clip) {
     const a = Bs.t.analysis, d = clip.bufs.drums.getChannelData(0), sr = clip.bufs.drums.sampleRate;
-    const rmsOf = (buf, x, y) => { let s = 0, n = 0; for (let j = Math.floor(x * sr); j < Math.min(buf.length, y * sr); j += 16) { s += buf[j] * buf[j]; n++; } return n ? Math.sqrt(s / n) : 0; };
+    const rmsOf = (buf, x, y) => { // every 16th sample is plenty to compare loudness
+      let s = 0, n = 0;
+      for (let j = Math.floor(x * sr); j < Math.min(buf.length, y * sr); j += 16) { s += buf[j] * buf[j]; n++; }
+      return n ? Math.sqrt(s / n) : 0;
+    };
     const down = a.downbeats.filter(x => x >= Bs.entry - 0.05).slice(0, 17);
     const loud = down.slice(0, -1).map((x, i) => rmsOf(d, interp(clip.inv, x), interp(clip.inv, down[i + 1])));
     const i = loud.findIndex(r => r >= 0.5 * Math.max(...loud)), beats = a.beats.filter(x => x >= down[i] - 0.01).slice(0, 17);
@@ -434,7 +438,9 @@
       swapClip(cur, plan[currentIdx]).then(() => running && current === cur && scheduleNext());
       return;
     }
-    if (B) clipKey(B.s) === clipKey(plan[currentIdx + 1]) ? (B.s = plan[currentIdx + 1]) : swapClip(B, plan[currentIdx + 1]);
+    if (!B) return;
+    if (clipKey(B.s) === clipKey(plan[currentIdx + 1])) B.s = plan[currentIdx + 1];
+    else swapClip(B, plan[currentIdx + 1]);
   }
 
   function stopMix() {

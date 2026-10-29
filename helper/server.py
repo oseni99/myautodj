@@ -394,13 +394,6 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     return Response(buf.getvalue(), media_type="audio/wav")
 
 
-@app.get("/api/tracks/{tid}")
-def get_track(tid: str):
-    if not _meta_path(tid).exists():
-        raise HTTPException(404)
-    return _read_meta(tid)
-
-
 app.mount("/data", StaticFiles(directory=DATA), name="data")
 app.mount("/web", StaticFiles(directory=WEB), name="web")
 
