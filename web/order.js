@@ -114,6 +114,7 @@ window.planOrder = (() => {
     return { order: beam[0].path, ...describe(beam[0].path, shape, E) };
   };
   plan.describe = describe;
+  plan.keyCost = keyCost;
   return plan;
 
   // Notes for each step of an order (also used for a running mix's live order).
