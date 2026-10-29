@@ -363,6 +363,7 @@
     if (isLast(currentIdx)) return;
     const clip = await loadClip(Bs);
     const drums = A.s.style === "reset" && bigJumpStyle(A.t, Bs.t) === "bridge" ? await loadBridge(Bs, clip) : null;
+    if (drums) await loadHits(Bs.t); // the bridge's kit layer plays the song's own hits
     if (!running || A !== current) return;
     if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after

@@ -193,16 +193,16 @@
   // (congas, talking drum, log drum) and songs without hits stay synthesized.
   const HIT = { clap: "mid", snare: "mid", snap: "mid", rim: "mid", clave: "mid", shaker: "high", hat: "high", openHat: "high", tamb: "high" };
   const HIT_LEVEL = { mid: 0.5, high: 0.35 };
-  const hitCache = new Map(); // track id -> { mid, high } buffers, null while loading
-  function hitsFor(song) {
-    if (!song.analysis.hits) return null;
-    if (!hitCache.has(song.id)) {
-      hitCache.set(song.id, null);
-      Promise.all(Object.entries(song.analysis.hits).map(async ([k, url]) => [k, await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())]))
-        .then(e => hitCache.set(song.id, Object.fromEntries(e)), () => {});
-    }
-    return hitCache.get(song.id);
-  }
+  const hitCache = new Map(), hitLoads = new Map(); // track id -> { mid, high } buffers / their loading promise
+  // Resolves once a song's hits are ready (mix.js awaits it before scheduling a bridge).
+  window.loadHits = song => {
+    if (!song.analysis.hits) return Promise.resolve(null);
+    if (!hitLoads.has(song.id))
+      hitLoads.set(song.id, Promise.all(Object.entries(song.analysis.hits).map(async ([k, url]) => [k, await ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())]))
+        .then(e => { hitCache.set(song.id, Object.fromEntries(e)); return hitCache.get(song.id); }, () => null));
+    return hitLoads.get(song.id);
+  };
+  const hitsFor = song => (loadHits(song), hitCache.get(song.id));
   function play(song, name, t, v, f) {
     const kind = HIT[name], buf = kind && hitsFor(song)?.[kind];
     if (!buf) return SOUNDS[name](t, v, f);
