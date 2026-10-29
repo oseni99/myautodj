@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 import essentia.standard as es
 
 import genre
@@ -272,6 +273,52 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
     loose, drumless = result["beat_error_ms"] > 25, beat_db - result.get("lufs", beat_db) < -15
     result["groove"] = not (loose or drumless)
     result["groove_note"] = "loose tempo" if loose else "barely any drums" if drumless else None
+
+
+HIT_LENGTH = {"mid": 0.25, "high": 0.12}  # seconds kept of each kind of hit
+
+
+def extract_hits(drums: np.ndarray, folder: Path, url_base: str) -> dict:
+    """One clean snare/clap ("mid") and hat/shaker ("high") from a song's drum
+    stem (stereo, SR), saved as short WAVs for the beat layer.
+
+    Every hit is sorted by where its energy sits; of each kind, the one kept is
+    loud, preceded by quiet, and not overlapped by the next hit. Returns
+    {kind: url} for the kinds found.
+    """
+    import librosa
+    mono = drums.mean(axis=1)
+    onsets = librosa.onset.onset_detect(y=mono, sr=SR, units="samples", hop_length=256, backtrack=True)
+    freqs = np.fft.rfftfreq(4096, 1 / SR)
+    best = {}
+    for i, o in enumerate(onsets):
+        nxt = onsets[i + 1] if i + 1 < len(onsets) else len(mono)
+        seg = mono[o:o + 4096]
+        if len(seg) < 4096:
+            break
+        spec = np.abs(np.fft.rfft(seg * np.hanning(4096))) ** 2
+        total = spec.sum() + 1e-12
+        low, high = spec[freqs < 150].sum() / total, spec[freqs > 5000].sum() / total
+        kind = "high" if high > 0.45 else "mid" if low < 0.3 else None  # kicks (mostly low) aren't used
+        if not kind or nxt - o < HIT_LENGTH[kind] * SR:
+            continue
+        peak = np.abs(seg[:int(0.03 * SR)]).max()
+        before = np.sqrt(np.mean(mono[max(0, o - int(0.05 * SR)):o] ** 2)) + 1e-6
+        score = peak * min(peak / before, 20)
+        if score > best.get(kind, (0, 0))[0]:
+            best[kind] = (score, o)
+    out_dir = folder / "hits"
+    out_dir.mkdir(exist_ok=True)
+    urls = {}
+    for kind, (_, o) in best.items():
+        start = max(0, o - int(0.002 * SR))
+        hit = drums[start:start + int(HIT_LENGTH[kind] * SR)].copy()
+        fade = int(len(hit) * 0.3)
+        hit[-fade:] *= np.linspace(1, 0, fade)[:, None]
+        hit *= 0.9 / (np.abs(hit).max() + 1e-9)
+        sf.write(out_dir / f"{kind}.wav", hit, SR, subtype="PCM_16")
+        urls[kind] = f"{url_base}/hits/{kind}.wav"
+    return urls
 
 
 def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:

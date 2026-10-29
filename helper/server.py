@@ -133,6 +133,7 @@ def _process(tid: str) -> None:
             if have and "stems" in meta else _separate(tid, src)
         drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
         analysis.refine_grid(result, drums.mean(axis=1))
+        result["hits"] = analysis.extract_hits(drums, DATA / tid, f"/data/{tid}")
         bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
         if found:
             _update(tid, genre_lookup=found.result())
