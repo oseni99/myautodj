@@ -10,13 +10,14 @@
   const TARGET_LUFS = -9;   // every song is turned up or down to this loudness (boost capped at +6 dB)
   // Bars a transition runs after the exit downbeat.
   const tail = (style, blendBars) => ({ blend: blendBars, reset: 4, fade: 8 })[style];
-  // Bars a song takes to ride to (or settle from) a shared tempo: up to 32, at most a third of the song.
+  // Bars a song takes to ride to (or settle from) a shared tempo. At most 32, and at most a third of the song.
   const rideBars = t => Math.max(4, Math.min(32, 4 * Math.floor(Math.min(t.analysis.duration, t.stem_seconds) / 3 / bar(t) / 4)));
 
   const master = ctx.createDynamicsCompressor(); // stops two songs together from clipping
   master.threshold.value = -6; master.ratio.value = 8;
   // The compressor is too slow for single drum hits, so a soft clipper is the last
-  // stage: untouched below 0.8, peaks rounded smoothly toward 1 instead of hard-clipped.
+  // stage. It leaves anything below 0.8 untouched and rounds peaks toward 1 instead
+  // of clipping them flat.
   const ceiling = ctx.createWaveShaper(), pre = ctx.createGain();
   pre.gain.value = 0.5; // the curve spans inputs -2..2
   ceiling.curve = Float32Array.from({ length: 4097 }, (_, i) => {
@@ -51,10 +52,10 @@
     return k[k.length - 1][1];
   }
 
-  // How much singing an exit at downbeat `t` would cut off, 0..1. Blend: what's
-  // still sung as A's vocals fade over its second quarter (bars 4–8 of 16),
-  // weighted by how far they've faded.
-  // Echo-out: singing on beats 3–4, where A's vocals fade out under the echo.
+  // How much singing an exit at downbeat `t` would cut off, 0..1. For a blend, it's
+  // what is still sung while A's vocals fade over the blend's second quarter (bars
+  // 4–8 of 16), weighted by how far they've faded. For an echo-out, it's the singing
+  // on beats 3–4, where A's vocals fade out under the echo.
   function vocalCut(a, t, style, blendBars) {
     const v = a.vocal_beats, j = a.beats.findIndex(x => x > t - 0.05);
     if (style === "reset") return 0.6 * (v[j + 2] ?? 1) + 0.4 * (v[j + 3] ?? 1);
@@ -65,9 +66,9 @@
     return cut / (n / 2);
   }
 
-  // Where to start mixing out: the analysed exit, kept inside the stem window and
-  // no earlier than `min`, then moved to a nearby downbeat (phrase starts preferred,
-  // up to ~48 s earlier, whatever the tempo) where the singer won't be cut off mid-word.
+  // Where to start mixing out. Start from the analysed exit, kept inside the stem
+  // window and no earlier than `min`, then move to a nearby downbeat where the singer
+  // won't be cut off mid-word (phrase starts preferred, up to ~48 s earlier at any tempo).
   function exitPoint(t, style, min, blendBars = BLEND_BARS) {
     const a = t.analysis, b = bar(t), need = tail(style, blendBars) * b;
     const limit = Math.min(a.duration, t.stem_seconds) - 1;
@@ -106,7 +107,7 @@
       // B may line up in half or double time (f): its tempo × f is what meets A's.
       const bpmA = p[i].t.analysis.bpm, { f } = tempoMatch(p[i].t, p[i + 1].t), bpmB = p[i + 1].t.analysis.bpm * f;
       if (p[i].t.analysis.groove === false || p[i + 1].t.analysis.groove === false) {
-        // A loose tempo or no real drums: nothing to beat-match, so a plain crossfade.
+        // With a loose tempo or no real drums there's nothing to beat-match, so crossfade.
         p[i].style = "fade";
       } else if (Math.abs(Math.log(bpmB / bpmA)) <= blendShape(p[i].t, p[i + 1].t).maxGap) {
         // Meet in the middle so neither song moves more than half the gap.
@@ -114,8 +115,8 @@
         Object.assign(p[i], { style: "blend", meet, rout: meet / bpmA, f, blendBars: blendShape(p[i].t, p[i + 1].t).bars });
         p[i + 1].rin = meet / bpmB;
       } else {
-        // Too far apart to beat-match: no tempo rides (they'd only make both
-        // songs sound off), just an echo-out into the next song at its own tempo.
+        // Too far apart to beat-match. Tempo rides would only make both songs sound
+        // off, so echo out into the next song at its own tempo.
         p[i].style = "reset";
         p[i + 1].entry = dropIn(p[i + 1].t);
       }
@@ -136,7 +137,7 @@
         const limit = Math.min(s.t.analysis.duration, s.t.stem_seconds) - 1, from = live.from;
         min = Math.max(min, from + (s.style === "blend" ? rideBars(s.t) : 0) * b);
         if (s.style === "blend" && exitPoint(s.t, "blend", min, s.blendBars) + s.blendBars * b > limit) {
-          // No room left for a tempo ride: echo out instead.
+          // There's no room left for a tempo ride, so echo out instead.
           Object.assign(s, { style: "reset", rout: 1 });
           Object.assign(p[i + 1], { rin: 1, entry: dropIn(p[i + 1].t) });
           min = Math.max(s.inEnd + 8 * b, from);
@@ -151,7 +152,7 @@
         s.exit = exitPoint(s.t, s.style, min, s.blendBars);
         s.rideStart = Math.max(s.exit - rideBars(s.t) * b, s.settleEnd);
         s.end = s.exit + tail(s.style, s.blendBars) * b;
-        // A short song may still be settling when its ride starts: go straight from rin to rout.
+        // A short song may still be settling when its ride starts, so go straight from rin to rout.
         s.curve = s.rideStart > s.settleEnd
           ? [[s.entry, s.rin], [s.inEnd, s.rin], [s.settleEnd, 1], [s.rideStart, 1], [s.exit, s.rout], [s.end, s.rout]]
           : [[s.entry, s.rin], [s.inEnd, s.rin], [s.exit, s.rout], [s.end, s.rout]];
@@ -162,7 +163,7 @@
   }
   const rateAt = (s, pos) => interp(s.curve, pos);
 
-  // Stems for a planned song: originals if its tempo never moves, otherwise
+  // Stems for a planned song. They're the originals if its tempo never moves, or else
   // a key-locked render from the helper. `map` pairs buffer time with song position.
   const clipKey = s => s.t.id + JSON.stringify(s.curve);
   function loadClip(s) {
@@ -189,7 +190,7 @@
     trim.gain.value = lufs == null ? 1 : 10 ** (Math.min(6, TARGET_LUFS - lufs) / 20);
     trim.connect(filter);
     const bufOffset = interp(clip.inv, pos);
-    // Low cut on the drums: the DJ blend uses it to take out the kick and keep the hats.
+    // A low cut on the drums, which the DJ blend uses to take out the kick and keep the hats.
     const lowCut = ctx.createBiquadFilter();
     lowCut.type = "highpass"; lowCut.frequency.value = 10; lowCut.connect(trim);
     const d = { s, t: s.t, clip, when, bufOffset, srcs: [], gains: {}, keys: {}, filter, trim, lowCut };
@@ -213,9 +214,9 @@
   }
 
   // ---------- transitions ----------
-  // Drums for a beat bridge into Bs: 4 bars of its original drum stem (untouched;
-  // stretched drums sounded rough), from its first bar whose drums are at least
-  // half as loud as the loudest of the next 16. They play at the song's own tempo.
+  // Drums for a beat bridge into Bs. It takes 4 bars of the original drum stem, from
+  // the first bar whose drums are at least half as loud as the loudest of the next 16.
+  // They play untouched at the song's own tempo, because stretched drums sounded rough.
   // Returns { buf, beats: buffer times of its 17 beats, gain }, or null.
   async function loadBridge(Bs, clip) {
     const a = Bs.t.analysis, d = clip.bufs.drums.getChannelData(0), sr = clip.bufs.drums.sampleRate;
@@ -240,16 +241,16 @@
       // k(n): n sixteenths of the way through the blend (n bars when it's 16 bars long).
       const k = n => tExit + n * s.blendBars / 16 * 240 / s.meet;
       if ($("transition").value === "dj") {
-        // DJ blend: never two kicks or two basslines, but the rest of the drums
-        // overlap so one groove hands over to the other instead of switching.
+        // The DJ blend never plays two kicks or two basslines, but the rest of the
+        // drums overlap so one groove hands over to the other instead of switching.
         const cut = (d, from, to) => {
           d.lowCut.frequency.setValueAtTime(from, k(8)); d.lowCut.frequency.exponentialRampToValueAtTime(to, k(8.25));
         };
         B.lowCut.frequency.value = 300;      // B's hats and percussion only, no kick
         fade(B, "drums", k(0), k(4), 0.7);    // B's percussion creeps in under A's groove
         fade(B, "other", k(4), k(8), 0.5);    // then B's melody
-        fade(A, "vocals", k(4), k(8), 0);     // vocal handoff: A's singer leaves
-        cut(A, 10, 300);                      // bass swap on the downbeat: A's kick and bass out,
+        fade(A, "vocals", k(4), k(8), 0);     // A's singer leaves before B's arrives
+        cut(A, 10, 300);                      // bass swap on the downbeat, A's kick and bass out
         fade(A, "bass", k(8), k(8.25), 0);
         cut(B, 300, 10);                      // B's kick and bass in
         fade(B, "drums", k(8), k(8.25), 1);
@@ -261,10 +262,10 @@
         A.srcs.forEach(src => src.stop(k(16) + 0.1));
         return { A, B, style: "blend", dj: true, tRide, tExit, tIn: tExit, tSwap: k(8), end: k(16) };
       }
-      // Only one groove plays at a time: B's melody arrives over A's beat,
-      // then drums and bass swap together on a downbeat.
+      // Only one groove plays at a time. B's melody arrives over A's beat, then
+      // drums and bass swap together on a downbeat.
       fade(B, "other", k(0), k(4), 0.6);    // B's melody creeps in under A
-      fade(A, "vocals", k(4), k(8), 0);     // vocal handoff: A's singer leaves
+      fade(A, "vocals", k(4), k(8), 0);     // A's singer leaves before B's arrives
       fade(A, "drums", k(8), k(8.25), 0);   // groove swap on the downbeat, over one beat
       fade(A, "bass", k(8), k(8.25), 0);
       fade(B, "drums", k(8), k(8.25), 1);
@@ -276,8 +277,8 @@
       return { A, B, style: "blend", tRide, tExit, tIn: tExit, tSwap: k(8), end: k(16) };
     }
     if (s.style === "fade") {
-      // Crossfade: B comes up under A over 6 bars while A fades under a closing
-      // filter; A's singer leaves before B's arrives. No beat-matching to do.
+      // A crossfade with no beat-matching. B comes up under A over 6 bars while A
+      // fades under a closing filter, and A's singer leaves before B's arrives.
       const a = n => tExit + n * bar(s.t);
       const B = startDeck(Bs, clipB, a(0), Bs.entry, 0);
       for (const st of ["drums", "bass", "other"]) { fade(B, st, a(0), a(6), 1); fade(A, st, a(2), a(8), 0); }
@@ -339,7 +340,7 @@
       : n < 8 ? `Vocal handoff: ${A}'s vocals fading out. Groove swap at bar ${bars / 2 + 1}.`
       : n < 12 ? `Groove swapped: ${B}'s drums and bass have taken over. ${A}'s melody fading.`
       : `${B}'s vocals in.`;
-    return `Bar ${bar1 + 1} of ${bars} — ${what}`;
+    return `Bar ${bar1 + 1} of ${bars}. ${what}`;
   }
 
   // ---------- driver ----------
@@ -378,8 +379,8 @@
     });
   }
 
-  // A song with nothing to mix into: the last one, or one too far gone to mix
-  // out of when a song was added (that song then starts once it ends).
+  // A song has nothing to mix into if it's the last one, or if it was too far gone
+  // to mix out of when a song was added. That song then starts once it ends.
   const isLast = i => !plan[i + 1] || plan[i].late;
   function endOfSet(d) {
     const end = timeAt(d, d.s.end);
@@ -415,8 +416,8 @@
     });
   }
 
-  // Songs ticked, unticked or added mid-set: what's played, the song playing and
-  // the one already lined up stay; the rest is replanned to follow them.
+  // Songs ticked, unticked or added mid-set. The songs already played, the one
+  // playing and the one lined up stay, and the rest is replanned to follow them.
   function replanLive(songs, shape) {
     const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
     const fixed = plan.slice(0, fixedTo + 1).map(s => s.t), ids = new Set(fixed.map(t => t.id));
@@ -501,8 +502,8 @@
     plan = makePlan(setlist.order);
     startMix(0);
   };
-  // Pause freezes the whole mix where it is, mid-song or mid-transition: the
-  // audio clock stops, and with it every scheduled fade, swap and beat.
+  // Pause freezes the whole mix where it is, mid-song or mid-transition. It stops
+  // the audio clock, which stops every scheduled fade, swap and beat with it.
   function setPaused(on) {
     paused = on;
     on ? ctx.suspend() : ctx.resume();

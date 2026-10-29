@@ -318,7 +318,7 @@ class DownloadRequest(BaseModel):
 def youtube_download(req: DownloadRequest):
     if downloads.get(req.id, {}).get("status") in ("finding", "downloading", "saving"):
         return downloads[req.id]
-    downloads[req.id] = {"id": req.id, "title": req.title, "status": "finding", "progress": 0.0}  # YouTube lookup: most of the wait
+    downloads[req.id] = {"id": req.id, "title": req.title, "status": "finding", "progress": 0.0}  # finding the video's streams takes most of the wait
     threading.Thread(target=_download, args=(req.id,), daemon=True).start()
     return downloads[req.id]
 

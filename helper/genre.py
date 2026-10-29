@@ -12,7 +12,7 @@ from pathlib import Path
 
 GENRES = ["afrobeats", "amapiano", "hiphop", "rnb", "dancehall", "house", "pop", "other"]
 
-# Words in a tag or store genre -> our genre. Order matters: first match wins.
+# Words in a tag or store genre, and the genre they mean. The first match wins, so order matters.
 _WORDS = [
     (r"piano", "amapiano"),
     (r"afro|african|naija|highlife|alt[eé]|street", "afrobeats"),

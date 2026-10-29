@@ -8,7 +8,7 @@ window.SHAPES = {
   ama2afro: "Journey: Amapiano → Afrobeats",
 };
 
-// How song b's tempo best lines up with a's: straight, or b in half/double time
+// How song b's tempo best lines up with a's, straight or with b in half or double time
 // (a 75 BPM rap beat runs against a 150 BPM drill beat two-for-one).
 // `f`: b's tempo × f is what gets matched to a's.
 window.tempoMatch = (a, b) => [1, 0.5, 2]
@@ -63,7 +63,7 @@ window.planOrder = (() => {
     const key = keyCost(a.analysis.camelot, b.analysis.camelot);
     const ea = E.get(a.id), eb = E.get(b.id), ga = genreOf(a), gb = genreOf(b);
     let energy = 0, genre = 0;
-    // Energy going the wrong way outweighs a key clash: the set's shape comes first.
+    // Energy going the wrong way outweighs a key clash, because the set's shape comes first.
     if (shape === "build") energy = 4 * Math.max(0, ea - eb);
     else if (shape === "down") energy = 4 * Math.max(0, eb - ea);
     else if (shape === "steady") energy = Math.abs(eb - ea);
@@ -90,7 +90,7 @@ window.planOrder = (() => {
     if (shape === "steady") return t.analysis.bpm;
     if (shape === "afro2ama") return (g === "afrobeats" ? 0 : 10) + e;
     if (shape === "ama2afro") return (g === "amapiano" ? 0 : 10) + e;
-    return e; // build: calmest first
+    return e; // a build starts with the calmest song
   }
 
   // `start`: the song the order must begin with (the one up next in a running mix).

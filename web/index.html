@@ -55,7 +55,7 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
     <label><input type="checkbox" id="beatsOn"> Beat layer</label>
     &nbsp; <label>Kit <select id="beatKit"><option value="auto">Auto (by genre)</option><option value="afrobeats">Afrobeats</option><option value="amapiano">Amapiano</option><option value="hiphop">Hip-hop</option><option value="rnb">R&amp;B</option><option value="dancehall">Dancehall</option><option value="house">House</option><option value="pop">Pop</option></select></label>
     &nbsp; <label>Intensity <input type="range" id="beatAmt" min="0" max="100" value="50" style="width:140px; vertical-align:middle"></label>
-    <span class="muted">each kit adds parts at 35 and 60 → + fills at 80</span>
+    <span class="muted">Each kit adds parts at 35 and 60, and fills at 80.</span>
   </div>
   <p id="mixNow" class="big">Tick the songs you want below, pick a set shape, then press Play mix.</p>
   <p id="mixStep" class="muted"></p>
@@ -189,7 +189,7 @@ async function open(t) {
   const load = async url => ctx.decodeAudioData(await (await fetch(API + url)).arrayBuffer());
   buffers = { original: await load(t.url) };
   for (const s of STEMS) buffers[s] = await load(t.stems[s]);
-  document.getElementById("ptitle").textContent = `${t.title} — ${t.analysis.bpm} BPM, ${t.analysis.camelot}`;
+  document.getElementById("ptitle").textContent = `${t.title}, ${t.analysis.bpm} BPM, ${t.analysis.camelot}`;
   document.getElementById("seek").max = buffers.original.duration;
   drawPhrases();
   const box = document.getElementById("stemBtns"); box.innerHTML = "";

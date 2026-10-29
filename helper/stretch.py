@@ -59,7 +59,7 @@ def render(folder: Path, url_base: str, start: float, end: float, curve: list) -
             list(pool.map(lambda s: _render_stem(folder / f"{s}.flac", out_dir / f"{s}.flac", start, end, pos, out), STEMS))
         meta.write_text(json.dumps({"map": [[round(o, 4), round(p, 4)] for o, p in zip(out, pos)]}))
     else:
-        meta.touch()  # used again: keep it over older renders
+        meta.touch()  # marks it recently used, so older renders get pruned first
     prune(folder.parent)
     result = json.loads(meta.read_text())
     result["stems"] = {s: f"{url_base}/stretched/{key}/{s}.flac" for s in STEMS}

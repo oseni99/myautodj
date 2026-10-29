@@ -231,7 +231,7 @@
     const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
     if (a.groove === false || !kit) return; // no steady beat to play along to, or no kit for this genre
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
-    // Start a little early: a swung note can land in this window from a step just before it.
+    // Start a little early, because a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);
     const level = settings.amount, vol = 0.35 + 0.65 * level / 100, f = rootHz(a.key);
     for (let k = firstStep(beats, p0); stepPos(beats, k) < p1; k++) {
@@ -252,12 +252,12 @@
   }
 
   // ---------- beat bridge ----------
-  // A 4-bar build between two songs too far apart in tempo to blend: the incoming
-  // song's own drums at its own tempo (`drums`: { buf, beats: buffer times of its
-  // 17 beats, gain }), slightly dulled at first,
-  // opening fully over bars 1-2; its kit joins in bar 3; bar 4 is a snare roll speeding up into one
-  // beat of silence, and the song drops in on a boom. Returns { tIn, stop } (stop
-  // silences it: it's scheduled minutes ahead).
+  // A 4-bar build between two songs too far apart in tempo to blend. The incoming
+  // song's own drums play at its own tempo (`drums` is { buf, beats: buffer times of
+  // its 17 beats, gain }), slightly dulled at first and fully open by bar 3. Its kit
+  // joins in bar 3. Bar 4 is a snare roll speeding up into one beat of silence, and
+  // the song drops in on a boom. Returns { tIn, stop }. Stop/Skip need stop() to
+  // silence it, because it's scheduled minutes ahead.
   window.playBridge = (t0, song, drums) => {
     const a = song.analysis, kit = KITS[genreOf(song)] ?? KITS.afrobeats, f = rootHz(a.key);
     const times = drums.beats.map(x => t0 + x - drums.beats[0]);

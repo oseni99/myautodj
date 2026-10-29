@@ -163,7 +163,7 @@ def analyse(path: str) -> dict:
     try:
         raw_beats, raw_down = _beat_tracker()(audio, SR)
         tracker = "Beat This"
-    except ValueError:  # model download unavailable: fall back to Essentia
+    except ValueError:  # no Beat This model, so fall back to Essentia
         _, raw_beats, _, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
         raw_beats = np.asarray(raw_beats, dtype=float)
         raw_down = raw_beats[_downbeat_phase(audio, raw_beats)::4]
@@ -173,7 +173,7 @@ def analyse(path: str) -> dict:
     bpm, beats, tempo_note = _fold_tempo(bpm, beats)
     if tempo_note and tempo_note.startswith("halved"):
         downbeats = downbeats[::2]
-    # Grid fit error stands in for confidence: under ~15 ms means a steady, well-tracked beat
+    # Grid fit error stands in for confidence. Under ~15 ms means a steady, well-tracked beat.
     confidence = grid_err
 
     key, scale, key_strength = es.KeyExtractor(profileType="edma")(audio)
@@ -247,9 +247,9 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
     result["drum_density"] = round(len(hits) / max(beats, 1), 2)  # drum hits per beat
     result["drums_db"], result["bass_db"] = round(_db(drums), 1), round(_db(bass), 1)
 
-    # Genre: the file's tag, else the online lookup (`found`, run while the stems
-    # were split), else a guess from the audio. Amapiano is "Dance" in the store,
-    # so its log-drum bass decides between amapiano and house.
+    # The genre comes from the file's tag, else the online lookup (`found`, run while
+    # the stems were split), else a guess from the audio. Stores list amapiano as
+    # "Dance", so its log-drum bass decides between amapiano and house.
     tag, bpm = genre.file_tag(path), result["bpm"]
     log_drum = 108 <= bpm <= 118 and result["bass_db"] - result["drums_db"] > -3.5
     if genre.from_text(tag):
@@ -266,9 +266,9 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
         g, why = "afrobeats", "lighter bass / Afrobeats tempo"
     result["genre_guess"], result["genre_reason"] = g, why
 
-    # A song beat-matching can't work on: a wobbly beat grid (live, rubato) or
-    # barely any drums. These get a plain crossfade instead of a stem blend.
-    # Drums and bass count together: stem splitting puts hip-hop's 808 kick in the bass.
+    # Beat-matching can't work on a wobbly beat grid (live, rubato) or on barely any
+    # drums, so those songs get a plain crossfade instead of a stem blend. Drums and
+    # bass count together, because stem splitting puts hip-hop's 808 kick in the bass.
     beat_db = 10 * np.log10(10 ** (result["drums_db"] / 10) + 10 ** (result["bass_db"] / 10))
     loose, drumless = result["beat_error_ms"] > 25, beat_db - result.get("lufs", beat_db) < -15
     result["groove"] = not (loose or drumless)
@@ -333,7 +333,7 @@ def add_vocal_activity(result: dict, vocals: np.ndarray) -> None:
     hop = 512
     n = len(vocals) // hop
     db = 20 * np.log10(np.sqrt(np.mean(vocals[:n * hop].reshape(n, hop) ** 2, axis=1)) + 1e-9)
-    on = db > max(np.percentile(db, 95) - 18, -50)  # floor: an all-but-silent stem has no singing
+    on = db > max(np.percentile(db, 95) - 18, -50)  # with a floor, so an almost silent stem counts as no singing
     f = lambda t: max(0, int(t * SR / hop))
     result["vocal_beats"] = [round(float(on[f(a):f(b)].mean()), 2) if f(b) <= n else 0.0
                              for a, b in zip(result["beats"], result["beats"][1:])]
