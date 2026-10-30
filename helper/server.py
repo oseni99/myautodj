@@ -29,11 +29,9 @@ from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
 
-import analysis
 import applemusic
 import genre
 import spotify
-import stages
 import storage
 import stretch
 import youtube
@@ -210,6 +208,7 @@ def _analyse(tid: str) -> None:
             storage.put(DATA / tid / meta["file"])  # the worker reads it from the bucket
         _advance(tid, "planned", **_cloud("analyse").remote(tid, meta["file"], _lookup_now(tid, meta)))
         return
+    import analysis  # the Mac only: in the cloud the worker analyses, and the web app stays small
     result = analysis.analyse(str(DATA / tid / meta["file"]))
     analysis.add_plan_features(result, str(DATA / tid / meta["file"]), _lookup_now(tid, meta))
     _advance(tid, "planned", analysis=result, analysis_time=round(time.time() - t0, 1))
@@ -245,6 +244,7 @@ def _split(tid: str) -> None:
     have = all(storage.ensure(f).exists() for f in stems) and "stems" in meta
     if not have:
         _update(tid, status="splitting stems")
+        import stages  # the Mac only, like analysis
         _update(tid, **stages.separate(tid, DATA / tid / meta["file"]))
     for f in stems:
         storage.put_later(f, check=have)
@@ -256,8 +256,11 @@ def _finish(tid: str) -> None:
     if tid in _found:
         _update(tid, genre_lookup=_found.pop(tid).result())
     lookup = _read_meta(tid).get("genre_lookup")
-    result = (_cloud("finish").remote(tid, meta["file"], meta["analysis"], lookup)["analysis"] if REMOTE
-              else stages.finish(tid, meta["file"], meta["analysis"], lookup))
+    if REMOTE:
+        result = _cloud("finish").remote(tid, meta["file"], meta["analysis"], lookup)["analysis"]
+    else:
+        import stages  # the Mac only, like analysis
+        result = stages.finish(tid, meta["file"], meta["analysis"], lookup)
     _advance(tid, "ready", analysis=result)
 
 

@@ -33,8 +33,9 @@ def test_a_song_goes_from_queued_to_ready_on_modal_alone(server, monkeypatch):
     fake = FakeModal()
     monkeypatch.setattr(server, "REMOTE", True)
     monkeypatch.setattr(server, "_cloud", fake)
-    monkeypatch.setattr(server.stages, "separate", lambda *a: pytest.fail("the Mac split stems with Modal on"))
-    monkeypatch.setattr(server.stages, "finish", lambda *a: pytest.fail("the Mac finished a song with Modal on"))
+    import stages
+    monkeypatch.setattr(stages, "separate", lambda *a: pytest.fail("the Mac split stems with Modal on"))
+    monkeypatch.setattr(stages, "finish", lambda *a: pytest.fail("the Mac finished a song with Modal on"))
     tid = "remote1"
     (server.DATA / tid).mkdir(parents=True)
     (server.DATA / tid / "song.opus").write_bytes(b"audio")

@@ -8,7 +8,9 @@ case "$KEY" in
   # An OAuth client secret never expires; its nodes must carry the client's tag, and are removed once offline.
   tskey-client-*) KEY="${KEY%%\?*}?ephemeral=true&preauthorized=true" TAGS="--advertise-tags=tag:mydj-cloud" ;;
 esac
-# Never stop the app over this: an expired key or an offline exit node should only break downloads.
-timeout 60 tailscale up --authkey="$KEY" $TAGS --hostname="modal-$(hostname | cut -c1-12)" --exit-node="$EXIT_NODE" --accept-routes \
-  || echo "tailscale didn't connect, so YouTube downloads will fail: see /tmp/tailscaled.log" >&2
+# In the background, so the app answers while it connects (about 4 s of a cold start); never stop the
+# app over it: an expired key or an offline exit node should only break downloads.
+# shortcut: a download started in a cold start's first seconds can fail once; retry it if that ever matters.
+(timeout 60 tailscale up --authkey="$KEY" $TAGS --hostname="modal-$(hostname | cut -c1-12)" --exit-node="$EXIT_NODE" --accept-routes \
+  || echo "tailscale didn't connect, so YouTube downloads will fail: see /tmp/tailscaled.log" >&2) &
 exec "$@"
