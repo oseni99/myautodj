@@ -41,6 +41,15 @@
 <div id="drop">Drop songs here, or <input type="file" id="pick" multiple accept="audio/*"></div>
 <p class="muted">Each song is analysed, then split into stems (first 4.5 minutes).</p>
 
+<div id="jamBox" hidden>
+  <p id="jamStart"><button>Start jam</button> <span class="muted">Friends scan a code on this phone and add songs from theirs.</span></p>
+  <div id="jamOn" hidden>
+    <img id="jamQr" width="200" height="200" alt="QR code for the jam's link">
+    <p>Jam code <b id="jamCode"></b> · <a id="jamLink">Jam page</a> (add from your library there) · <button id="jamEnd">End jam</button></p>
+    <p id="jamInfo" class="muted"></p>
+  </div>
+</div>
+
 <div id="mix">
   <h2>Mix</h2>
   <button id="mixPlay">▶ Play mix</button>
@@ -146,6 +155,7 @@ async function refresh() {
     incoming = incoming.filter(i => !joined.some(t => t.youtube_id === i.id));
     savePicks(); saveIncoming();
   }
+  if (me) await refreshJam();
   const rows = document.getElementById("rows");
   if (rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return; // don't close a genre menu mid-pick
   rows.innerHTML = "";
@@ -205,6 +215,38 @@ async function showPreparing() {
     return `<li class="${(t ?? s)?.status === "error" ? "err" : ""}">${esc(i.title)} · ${esc(status)}</li>`;
   }).join("") + "</ul>";
 }
+// ---------- jam ----------
+// While you host a jam, the set is the jam's songs (mix.js reads window.jamSongs) and YouTube
+// adds go to the jam (youtube.js reads window.jamCode). Signed in only: guests need accounts.
+async function refreshJam() {
+  const jam = await (await fetch(API + "/api/jams/mine")).json();
+  window.jamCode = jam?.code;
+  window.jamSongs = jam?.tracks ?? null;
+  const el = id => document.getElementById(id);
+  el("jamBox").hidden = false;
+  el("jamStart").hidden = !!jam;
+  el("jamOn").hidden = !jam;
+  if (!jam) return;
+  if (el("jamCode").textContent !== jam.code) {
+    el("jamQr").src = `/api/jams/${jam.code}/qr.svg?base=${encodeURIComponent(location.origin)}`;
+    el("jamCode").textContent = jam.code;
+    el("jamLink").href = `/jam/${jam.code}`;
+  }
+  const g = jam.guests.length;
+  el("jamInfo").textContent = `${g} ${g === 1 ? "guest" : "guests"} · ${jam.tracks.length} songs. The set is the jam's songs; your ticks come back when it ends.`;
+  const st = window.mixState?.(), now = st?.running ? st.current?.t.id ?? null : null;
+  if (now !== jam.now)  // what the guests' pages show as playing
+    fetch(`/api/jams/${jam.code}/now`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: now }) });
+}
+document.querySelector("#jamStart button").onclick = async () => { await fetch(API + "/api/jams", { method: "POST" }); refresh(); };
+document.getElementById("jamEnd").onclick = async () => {
+  if (window.mixState?.().running) return alert("Stop the mix first.");
+  if (!confirm("End the jam?\n\nSongs added only for it are deleted; songs from anyone's library stay.")) return;
+  await fetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
+  document.getElementById("jamCode").textContent = "";
+  refresh();
+};
+
 // Each person's queued songs and ticks are kept under their name, so whoever signs in next on this
 // browser never inherits them. The server sets the readable mydj_name cookie; locally there's none.
 const cookieName = () => (document.cookie.match(/(?:^|; )mydj_name=([^;]*)/) || [])[1] || "";

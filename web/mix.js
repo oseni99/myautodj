@@ -507,7 +507,8 @@
 
   // Every plannable song is placed in the set, but only ready ones can play, so a
   // running mix skips the rest until they're ready.
-  const ticked = () => tracks.filter(t => plannable(t) && seen.has(t.id) && !excluded.has(t.id));
+  // During a jam (index.html), the set is the jam's songs instead of your ticks.
+  const ticked = () => window.jamSongs?.filter(plannable) ?? tracks.filter(t => plannable(t) && seen.has(t.id) && !excluded.has(t.id));
   const ready = t => t.status === "ready";
   let setlist = { order: [], steps: [] }, setlistKey = "", stemOrder = "", aheadTimer = null;
 
@@ -550,7 +551,7 @@
       ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;
     const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
-      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${ready(t) ? "" : `preparing · ${t.status} · `}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
+      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${ready(t) ? "" : `preparing · ${t.status} · `}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && !window.jamSongs && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
@@ -558,7 +559,7 @@
     ctx.resume();
     stopMix();
     showSetlist();
-    if (!setlist.order.length) { $("mixNow").textContent = "Tick at least one song first."; return; }
+    if (!setlist.order.length) { $("mixNow").textContent = window.jamSongs ? "No jam song is analysed yet." : "Tick at least one song first."; return; }
     const order = setlist.order.filter(ready);
     if (!order.length) { $("mixNow").textContent = "No song is ready yet. Wait for the first one to finish preparing."; return; }
     cache.clear();

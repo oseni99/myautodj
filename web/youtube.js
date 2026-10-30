@@ -1,4 +1,5 @@
 // YouTube search box: shows ranked results and has the helper download the audio.
+// While the page sets window.jamCode, songs go to that jam instead of your library.
 (() => {
   const $ = id => document.getElementById(id);
   let results = [], state = {}, fromLink = false, note = "";
@@ -9,7 +10,7 @@
     if (!q) return;
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${window.jamCode ? `&jam=${window.jamCode}` : ""}`);
       if (!res.ok) { $("ytResults").innerHTML = `<p class=err>${esc((await res.json()).detail ?? "Search failed.")}</p>`; return; }
       results = await res.json();
       const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
@@ -24,7 +25,7 @@
 
   function button(r) {
     const s = state[r.id];
-    if (r.in_library || s?.status === "done") return `<button disabled>In library</button>`;
+    if (r.in_library || s?.status === "done") return `<button disabled>${window.jamCode ? "In the jam" : "In library"}</button>`;
     if (s?.status === "queued") return `<button disabled>Queued</button>`;
     if (s?.status === "finding") return `<button disabled>Finding audio…</button>`;
     if (s?.status === "downloading") return `<button disabled>Downloading ${Math.round(s.progress * 100)}%</button>`;
@@ -47,12 +48,12 @@
         ${good ? ` <b style="color:#080">✓ ${r.labels.find(l => l.startsWith("official audio"))}</b>` : ""}
         ${warn.length ? ` <span class=err>${warn.join(" · ")}</span>` : ""}
         ${s?.status === "error" ? `<br><span class=err>${esc(s.error)}</span>` : ""}
-        ${s?.status === "done" ? `<br><span class=muted>Saved as ${esc(s.file)}: now analysing and splitting stems. Tick it under Songs to add it to the mix</span>` : ""}
+        ${s?.status === "done" ? `<br><span class=muted>${window.jamCode ? "Added to the jam: it joins the mix once it's prepared" : `Saved as ${esc(s.file)}: now analysing and splitting stems. Tick it under Songs to add it to the mix`}</span>` : ""}
         </td></tr>`;
     }).join("") + "</table>";
     for (const b of $("ytResults").querySelectorAll("button[data-add]")) b.onclick = () => add(b.dataset.add);
     if (addAll) $("ytAddAll").onclick = () => {
-      window.addIncoming(results.map(r => ({ id: r.id, title: r.title })));
+      if (!window.jamCode) window.addIncoming(results.map(r => ({ id: r.id, title: r.title })));
       addable.forEach(r => add(r.id));
     };
   }
@@ -61,7 +62,7 @@
     const r = results.find(x => x.id === id);
     state[id] = await (await fetch("/api/youtube/download", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, title: r?.title ?? "" }),
+      body: JSON.stringify({ id, title: r?.title ?? "", jam: window.jamCode ?? "" }),
     })).json();
     render();
   }
