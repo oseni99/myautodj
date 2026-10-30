@@ -318,10 +318,11 @@
     // play together) and its melody and vocals carry two beats alone while a
     // filter closes. B drops in on its downbeat as A's last notes echo away.
     // With a beat bridge, B's own drums carry the tempo from A's to B's over 4 bars
-    // first (or, with no drum bar to chop, it's a plain echo-out after all).
-    const br = drums && playBridge(tExit, Bs.t, drums);
-    const bridge = !!br;
-    const a = n => tExit + n * bar(s.t), tIn = br ? br.tIn : a(0.5);
+    // (or, with no drum bar to chop, it's a plain echo-out after all). They start once
+    // A's melody and vocals are gone, so A's tempo is left only in the echo.
+    const a = n => tExit + n * bar(s.t);
+    const br = drums && playBridge(a(0.75), Bs.t, drums);
+    const bridge = !!br, tIn = br ? br.tIn : a(0.5);
     fade(A, "drums", a(0), a(0.25), 0); fade(A, "bass", a(0), a(0.25), 0);
     fade(A, "other", a(0.5), a(0.75), 0); fade(A, "vocals", a(0.5), a(0.75), 0);
     A.filter.frequency.setValueAtTime(20000, a(0));
@@ -351,7 +352,7 @@
     }
     const bpms = `${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM`;
     if (m.bridge) return now < m.tExit
-      ? `Beat bridge coming: ${bpms} is too big a jump to blend, so ${A} stops and ${B}'s own drums build for 4 bars before it drops in.`
+      ? `Beat bridge coming: ${bpms} is too big a jump to blend, so ${A} echoes out and ${B}'s own drums build for 4 bars before it drops in.`
       : now < m.tIn ? `Beat bridge: ${B}'s drums building at ${m.B.t.analysis.bpm.toFixed(0)} BPM. It drops in after the snare roll.` : `${B} dropped in at its own tempo.`;
     if (m.style === "reset") return now < m.tExit
       ? `Echo-out coming: ${m.A.t.analysis.bpm.toFixed(0)} → ${m.B.t.analysis.bpm.toFixed(0)} BPM is too big a jump to blend, so ${A} will drop its beat for two beats and echo out as ${B} drops in.`
@@ -568,7 +569,7 @@
     if ($("beatsOn").checked && !layerFits(cur.t)) line += " · beat layer resting (this song is already very loud)";
     if (next) {
       line += now < next.tRide
-        ? ` · Next: ${name(next.B.t)} (${next.B.t.analysis.bpm} BPM), ${{ blend: "tempo ride", reset: "echo-out", fade: "crossfade" }[next.style]} starts in ${fmt(next.tRide - now)}`
+        ? ` · Next: ${name(next.B.t)} (${next.B.t.analysis.bpm} BPM), ${next.bridge ? "beat bridge" : { blend: "tempo ride", reset: "echo-out", fade: "crossfade" }[next.style]} starts in ${fmt(next.tRide - now)}`
         : ` → ${name(next.B.t)}`;
       $("mixStep").textContent = now >= next.tRide ? stageText(next, now) : "";
     } else {
