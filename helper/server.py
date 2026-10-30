@@ -16,6 +16,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
+import modal
 import soundfile as sf
 from fastapi import FastAPI, UploadFile, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -89,6 +90,13 @@ _finishing: "queue.Queue[str]" = queue.Queue()  # stems split, for the finish wo
 _planned: list[str] = []                        # waiting for the GPU, oldest first
 _stem_order: list[str] = []                     # the page's order: the next song to play is split first
 _stems_cv = threading.Condition()
+# With the bucket on, the heavy stages run on Modal (cloud/worker.py), several songs at once.
+REMOTE = storage.ON
+WORKERS = 4 if REMOTE else 1  # one each on the Mac: two GPU jobs at once crash MPS
+
+
+def _cloud(name: str):
+    return modal.Function.from_name("mydj-worker", name)
 
 
 def _advance(tid: str, status: str, **fields) -> None:
@@ -117,15 +125,23 @@ def _analyse(tid: str) -> None:
     _look_up(tid, meta)
     _update(tid, status="analysing")
     t0 = time.time()
+    if REMOTE:
+        if storage.uploading(DATA / tid / meta["file"]):
+            storage.put(DATA / tid / meta["file"])  # the worker reads it from the bucket
+        _advance(tid, "planned", **_cloud("analyse").remote(tid, meta["file"], _lookup_now(tid, meta)))
+        return
     result = analysis.analyse(str(DATA / tid / meta["file"]))
-    lookup = meta.get("genre_lookup")
+    analysis.add_plan_features(result, str(DATA / tid / meta["file"]), _lookup_now(tid, meta))
+    _advance(tid, "planned", analysis=result, analysis_time=round(time.time() - t0, 1))
+
+
+def _lookup_now(tid: str, meta: dict) -> list | None:
     if tid in _found:
         try:  # planning shouldn't wait on the network; the finish stage uses the answer
-            lookup = _found[tid].result(timeout=1)
+            return _found[tid].result(timeout=1)
         except TimeoutError:
             pass
-    analysis.add_plan_features(result, str(DATA / tid / meta["file"]), lookup)
-    _advance(tid, "planned", analysis=result, analysis_time=round(time.time() - t0, 1))
+    return meta.get("genre_lookup")
 
 
 def _next_planned() -> str:
@@ -140,6 +156,12 @@ def _next_planned() -> str:
 def _split(tid: str) -> None:
     meta = _read_meta(tid)
     stems = [DATA / tid / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")]
+    if REMOTE:  # the worker uploads the stems itself; the Mac never needs them
+        if "stems" not in meta or not all(storage.exists(f) for f in stems):
+            _update(tid, status="splitting stems")
+            _update(tid, **_cloud("split").remote(tid, meta["file"]))
+        _advance(tid, "finishing")
+        return
     have = all(storage.ensure(f).exists() for f in stems) and "stems" in meta
     if not have:
         _update(tid, status="splitting stems")
@@ -153,7 +175,9 @@ def _finish(tid: str) -> None:
     meta = _read_meta(tid)
     if tid in _found:
         _update(tid, genre_lookup=_found.pop(tid).result())
-    result = stages.finish(tid, meta["file"], meta["analysis"], _read_meta(tid).get("genre_lookup"))
+    lookup = _read_meta(tid).get("genre_lookup")
+    result = (_cloud("finish").remote(tid, meta["file"], meta["analysis"], lookup)["analysis"] if REMOTE
+              else stages.finish(tid, meta["file"], meta["analysis"], lookup))
     _advance(tid, "ready", analysis=result)
 
 
@@ -166,7 +190,8 @@ def _worker(take, stage) -> None:
             _update(tid, status="error", error=f"{type(e).__name__}: {e}")
 
 
-for _take, _stage in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish)):
+for _take, _stage in [s for s in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish))
+                      for _ in range(WORKERS)]:
     threading.Thread(target=_worker, args=(_take, _stage), daemon=True).start()
 storage.pull_metas()
 # A queued upload is lost if the helper stops first, so check every song's files against the bucket.
@@ -427,7 +452,8 @@ def render(tid: str, req: RenderRequest):
     meta = _read_meta(tid)
     end = min(req.end, meta["stem_seconds"])
     t0 = time.time()
-    result = stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve)
+    result = (_cloud("render").remote(tid, req.start, end, req.curve) if REMOTE
+              else stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve))
     result["render_time"] = round(time.time() - t0, 1)
     return result
 
