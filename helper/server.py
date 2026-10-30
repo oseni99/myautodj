@@ -259,13 +259,13 @@ stretch.prune(DATA)
 def delete_track(tid: str):
     """Remove a song: its original goes to a trash (so it can be put back), and its
     analysis, stems and renders are deleted (rebuilt if it's ever added again)."""
-    if not _meta_path(tid).exists():
-        raise HTTPException(404)
-    meta = _read_meta(tid)
-    if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
-        raise HTTPException(409, "Still being prepared. Try again once it's ready.")
-    original = DATA / tid / meta["file"]
-    with _import_lock:
+    with _import_lock:  # checked inside the lock, so a second quick press finds it gone
+        if not _meta_path(tid).exists():
+            raise HTTPException(404)
+        meta = _read_meta(tid)
+        if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
+            raise HTTPException(409, "Still being prepared. Try again once it's ready.")
+        original = DATA / tid / meta["file"]
         storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
         if not storage.ON and original.exists():  # without it: the Mac's Trash
             trash = Path.home() / ".Trash" / Path(meta["title"]).name

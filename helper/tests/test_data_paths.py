@@ -74,3 +74,22 @@ def test_a_dropped_song_is_imported_once(server, monkeypatch):
     assert ids[0] == ids[1], "the same file dropped twice should be one song"
     listed = [t for t in c.get("/api/tracks").json() if t["id"] == ids[0]]
     assert len(listed) == 1 and listed[0]["file"] == "original.mp3", f"it should be listed once, got {listed}"
+
+
+def test_two_quick_deletes_give_one_delete_and_one_not_found(server, monkeypatch, tmp_path):
+    import threading, time
+    monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)  # the Mac's Trash, without touching the real one
+    (tmp_path / ".Trash").mkdir()
+    monkeypatch.setattr(server.storage, "delete", lambda tid, original: time.sleep(0.2))  # the bucket's slow part
+    c = TestClient(server.app)
+    tid = c.post("/api/tracks", files={"file": ("Twice.mp3", b"pressed twice")}).json()["id"]
+    server._update(tid, status="ready")
+    codes = []
+    presses = [threading.Thread(target=lambda: codes.append(c.delete(f"/api/tracks/{tid}").status_code)) for _ in range(2)]
+    for p in presses:
+        p.start()
+    for p in presses:
+        p.join()
+    assert sorted(codes) == [200, 404], f"the second press should find it gone, not fail: {codes}"
+    assert (tmp_path / ".Trash" / "Twice.mp3").exists(), "with R2 off the original goes to the Mac's Trash"
