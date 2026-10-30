@@ -2,6 +2,7 @@
 
 Keys mirror the cache: DATA/<id>/drums.flac is tracks/<id>/drums.flac. Key-locked renders
 (DATA/<id>/stretched/...) go under renders/ instead, so one bucket rule can expire them.
+A file at the top of DATA (users.json) sits at the top of the bucket.
 Without R2 keys (helper/r2.env) everything stays local, as before.
 """
 import mimetypes
@@ -33,6 +34,8 @@ else:
 
 def key(path: Path) -> str:
     rel = path.relative_to(DATA)
+    if len(rel.parts) == 1:
+        return rel.as_posix()
     return ("renders/" if rel.parts[1:2] == ("stretched",) else "tracks/") + rel.as_posix()
 
 
