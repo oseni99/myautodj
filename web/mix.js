@@ -339,8 +339,9 @@
     tone.connect(thin).connect(out).connect(master);
     at(a(8), () => { send.disconnect(); out.disconnect(); });
     A.srcs.forEach(src => src.stop(a(1)));
-    // After a bridge the song drops in on the bars its drums came from, past any drumless intro.
-    const B = startDeck(Bs, clipB, tIn, br ? drums.start : Bs.entry, 1);
+    // After a bridge the song drops in on the bars its drums came from, past any drumless
+    // intro, unless that leaves it under 8 bars before its planned exit.
+    const B = startDeck(Bs, clipB, tIn, br && (Bs.exit ?? Bs.end) - drums.start >= 8 * bar(Bs.t) ? drums.start : Bs.entry, 1);
     return { A, B, style: "reset", bridge, stopBridge: br?.stop, tRide: tExit - 4 * bar(s.t), tExit, tIn, end: Math.max(a(1), tIn) + 0.1 };
   }
 
