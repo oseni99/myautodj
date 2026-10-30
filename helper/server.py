@@ -10,6 +10,8 @@ import hmac
 import io
 import json
 import queue
+import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -19,8 +21,8 @@ from pathlib import Path
 
 import modal
 import soundfile as sf
-from fastapi import FastAPI, UploadFile, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi import FastAPI, UploadFile, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
@@ -39,25 +41,51 @@ DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
-KEY = os.environ.get("MYDJ_KEY", "")  # when set, every request must carry it
+KEY = os.environ.get("MYDJ_KEY", "")  # when set, everyone signs in, and it signs their cookie
+INVITE = os.environ.get("MYDJ_INVITE", "")  # needed to sign up; unset, sign-up is closed
 
 app = FastAPI()
 
+# ---------- people ----------
+# users.json: {name: {"salt": hex, "hash": hex, "songs": [song id, ...]}}. A song is stored once
+# and belongs to everyone whose list has its id.
+USERS = DATA / "users.json"
+_users_lock = threading.Lock()
+storage.ensure(USERS)
+_users: dict[str, dict] = json.loads(USERS.read_text()) if USERS.exists() else {}
+OPEN = {"/login", "/api/login", "/api/signup", "/api/logout"}
+
+
+def _save_users() -> None:
+    tmp = USERS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_users))
+    tmp.replace(USERS)
+    storage.put(USERS)  # now, not later: the container can stop before a queued upload goes
+
+
+def _hash(password: str, salt: bytes) -> str:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+def _sign(name: str) -> str:
+    return hmac.new(KEY.encode(), name.encode(), hashlib.sha256).hexdigest()
+
+
+def _cookie_user(request) -> str | None:
+    name, _, sig = request.cookies.get("mydj_user", "").partition(".")
+    return name if name in _users and hmac.compare_digest(sig.encode(), _sign(name).encode()) else None
+
 
 @app.middleware("http")
-async def _key_check(request, call_next):
-    """Refuse requests without the key: the X-Mydj-Key header (added by Cloudflare later) or the
-    cookie set when the page is first opened as /?key=..."""
-    if not KEY:
-        return await call_next(request)
-    given = request.query_params.get("key")
-    if given and hmac.compare_digest(given.encode(), KEY.encode()):
-        response = RedirectResponse("/", 303)  # takes the key out of the address bar
-        response.set_cookie("mydj_key", KEY, max_age=365 * 86400, httponly=True, secure=True, samesite="lax")
-        return response
-    given = request.headers.get("x-mydj-key") or request.cookies.get("mydj_key") or ""
-    if not hmac.compare_digest(given.encode(), KEY.encode()):
-        return PlainTextResponse("Not allowed", 401)
+async def _sign_in_check(request, call_next):
+    """With MYDJ_KEY set, every request needs a signed-in cookie, except signing in itself."""
+    request.state.user = None  # sign-in off (local mode): one shared library, as before
+    if KEY:
+        request.state.user = _cookie_user(request)
+        if not request.state.user and request.url.path not in OPEN:
+            if request.url.path == "/":
+                return RedirectResponse("/login", 303)
+            return PlainTextResponse("Not signed in", 401)
     return await call_next(request)
 
 
@@ -232,10 +260,25 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
 _import_lock = threading.Lock()  # two imports of the same song would both create its folder
 
 
-def _import(body: bytes, filename: str, **extra) -> dict:
+def _add_to(user: str | None, tid: str) -> None:
+    if user:
+        with _users_lock:
+            if tid not in _users[user]["songs"]:
+                _users[user]["songs"].append(tid)
+                _save_users()
+
+
+def _mine(user: str | None) -> list[Path]:
+    """The person's songs' meta.json files, oldest first; every song with sign-in off."""
+    metas = sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)
+    return [p for p in metas if p.parent.name in _users[user]["songs"]] if user else metas
+
+
+def _import(body: bytes, filename: str, user: str | None = None, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before."""
     tid = hashlib.sha1(body).hexdigest()[:12]
     with _import_lock:
+        _add_to(user, tid)
         if _meta_path(tid).exists():
             _update(tid, **extra)
             if _read_meta(tid)["status"] == "error":
@@ -256,15 +299,22 @@ stretch.prune(DATA)
 
 
 @app.delete("/api/tracks/{tid}")
-def delete_track(tid: str):
-    """Remove a song: its original goes to a trash (so it can be put back), and its
-    analysis, stems and renders are deleted (rebuilt if it's ever added again)."""
+def delete_track(tid: str, request: Request):
+    """Take a song off your list. Once nobody has it, its original goes to a trash (so it can be
+    put back), and its analysis, stems and renders are deleted (rebuilt if it's ever added again)."""
+    user = request.state.user
     with _import_lock:  # checked inside the lock, so a second quick press finds it gone
-        if not _meta_path(tid).exists():
+        if not _meta_path(tid).exists() or (user and tid not in _users[user]["songs"]):
             raise HTTPException(404)
         meta = _read_meta(tid)
         if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
             raise HTTPException(409, "Still being prepared. Try again once it's ready.")
+        if user:
+            with _users_lock:
+                _users[user]["songs"].remove(tid)
+                _save_users()
+                if any(tid in u["songs"] for u in _users.values()):
+                    return {"deleted": tid}
         original = DATA / tid / meta["file"]
         storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
         if not storage.ON and original.exists():  # without it: the Mac's Trash
@@ -277,23 +327,23 @@ def delete_track(tid: str):
 
 
 @app.post("/api/tracks")
-async def add_track(file: UploadFile):
+async def add_track(file: UploadFile, request: Request):
     """Songs dropped on the page."""
-    return _import(await file.read(), Path(file.filename or "song.mp3").name)
+    return _import(await file.read(), Path(file.filename or "song.mp3").name, request.state.user)
 
 
 @app.get("/api/tracks")
-def list_tracks():
-    return [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
+def list_tracks(request: Request):
+    return [json.loads(p.read_text()) for p in _mine(request.state.user)]
 
 
 # ---------- YouTube ----------
-downloads: dict[str, dict] = {}  # video id -> progress shown on the page
+downloads: dict[tuple, dict] = {}  # (person, video id) -> progress shown on their page
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
-def _download(vid: str) -> None:
-    state = downloads[vid]
+def _download(user: str | None, vid: str) -> None:
+    state = downloads[(user, vid)]
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
@@ -302,7 +352,7 @@ def _download(vid: str) -> None:
             state.update(status="saving", progress=1.0)
             # Label uploads are titled without the artist; the saved file name has it.
             genre_lookup = found.result() or genre.find(str(path), path.name)
-            meta = _import(path.read_bytes(), path.name, youtube_id=vid, genre_lookup=genre_lookup,
+            meta = _import(path.read_bytes(), path.name, user, youtube_id=vid, genre_lookup=genre_lookup,
                            source_url=f"https://www.youtube.com/watch?v={vid}")
             state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
@@ -310,8 +360,8 @@ def _download(vid: str) -> None:
 
 
 @app.get("/api/youtube/search")
-def youtube_search(q: str, response: Response):
-    have = {json.loads(p.read_text()).get("youtube_id") for p in DATA.glob("*/meta.json")}
+def youtube_search(q: str, response: Response, request: Request):
+    have = {json.loads(p.read_text()).get("youtube_id") for p in _mine(request.state.user)}
     service = next((m for m in (spotify, applemusic) if m.playlist_id(q)), None)
     if service:
         try:
@@ -333,17 +383,18 @@ class DownloadRequest(BaseModel):
 
 
 @app.post("/api/youtube/download")
-def youtube_download(req: DownloadRequest):
-    if downloads.get(req.id, {}).get("status") in ("queued", "finding", "downloading", "saving"):
-        return downloads[req.id]
-    downloads[req.id] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0}
-    _downloader.submit(_download, req.id)
-    return downloads[req.id]
+def youtube_download(req: DownloadRequest, request: Request):
+    at = (request.state.user, req.id)
+    if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
+        return downloads[at]
+    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0}
+    _downloader.submit(_download, *at)
+    return downloads[at]
 
 
 @app.get("/api/youtube/downloads")
-def youtube_downloads():
-    return list(downloads.values())
+def youtube_downloads(request: Request):
+    return [s for (user, _), s in list(downloads.items()) if user == request.state.user]
 
 
 class StemOrder(BaseModel):
@@ -373,9 +424,9 @@ def set_genre(tid: str, req: GenreRequest):
 
 
 @app.post("/api/reanalyse")
-def reanalyse_all():
-    """Re-run analysis on every song, keeping the stems already made."""
-    ids = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
+def reanalyse_all(request: Request):
+    """Re-run analysis on every one of your songs, keeping the stems already made."""
+    ids = [p.parent.name for p in _mine(request.state.user)]
     for tid in ids:
         _advance(tid, "queued")
     return {"queued": len(ids)}
@@ -428,6 +479,65 @@ def data_file(path: str):
     if not f.is_file():
         raise HTTPException(404)
     return FileResponse(f)
+
+
+class Account(BaseModel):
+    name: str
+    password: str
+    invite: str = ""
+
+
+def _signed_in(name: str) -> JSONResponse:
+    response = JSONResponse({"name": name})
+    response.set_cookie("mydj_user", f"{name}.{_sign(name)}", max_age=365 * 86400,
+                        httponly=True, secure=True, samesite="lax")
+    return response
+
+
+@app.post("/api/signup")
+def signup(req: Account):
+    name = req.name.strip().lower()
+    if not INVITE or not hmac.compare_digest(req.invite.encode(), INVITE.encode()):
+        raise HTTPException(403, "That invite code isn't right.")
+    if not re.fullmatch(r"[a-z0-9_-]{1,32}", name):
+        raise HTTPException(400, "Names are up to 32 letters, numbers, - or _.")
+    if len(req.password) < 6:
+        raise HTTPException(400, "Passwords need at least 6 characters.")
+    salt = secrets.token_bytes(16)
+    with _import_lock, _users_lock:  # the first account takes every song, so no import may slip in between
+        if name in _users:
+            raise HTTPException(409, "That name is taken.")
+        first = not _users
+        songs = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)] if first else []
+        _users[name] = {"salt": salt.hex(), "hash": _hash(req.password, salt), "songs": songs}
+        _save_users()
+    return _signed_in(name)
+
+
+@app.post("/api/login")
+def login(req: Account):
+    name = req.name.strip().lower()
+    u = _users.get(name)
+    if not u or not hmac.compare_digest(_hash(req.password, bytes.fromhex(u["salt"])), u["hash"]):
+        raise HTTPException(401, "Wrong name or password.")
+    return _signed_in(name)
+
+
+@app.post("/api/logout")
+def logout():
+    response = JSONResponse({"ok": True})
+    response.delete_cookie("mydj_user", httponly=True, secure=True, samesite="lax")
+    return response
+
+
+@app.get("/api/me")
+def me(request: Request):
+    return {"name": request.state.user}
+
+
+@app.get("/login")
+def login_page():
+    return FileResponse(WEB / "login.html")
 
 
 app.mount("/web", StaticFiles(directory=WEB), name="web")

@@ -1,0 +1,84 @@
+import importlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    if "server" not in sys.modules:
+        os.environ.update(MYDJ_DATA=str(tmp_path_factory.mktemp("mydj") / "data"), R2_BUCKET="")
+    return importlib.import_module("server")
+
+
+@pytest.fixture
+def deleted(server, monkeypatch, tmp_path):
+    """Sign-in on, nobody signed up yet; returns the songs fully deleted from the bucket."""
+    monkeypatch.setattr(server, "KEY", "k3y")
+    monkeypatch.setattr(server, "INVITE", "come in")
+    monkeypatch.setattr(server, "_users", {})
+    monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)  # the Mac's Trash, without touching the real one
+    (tmp_path / ".Trash").mkdir()
+    calls = []
+    monkeypatch.setattr(server.storage, "delete", lambda tid, original: calls.append(tid))
+    return calls
+
+
+def sign_up(server, name, invite="come in"):
+    c = TestClient(server.app, base_url="https://testserver")  # the cookie is Secure
+    return c, c.post("/api/signup", json={"name": name, "password": "secret1", "invite": invite})
+
+
+def ids(c):
+    return [t["id"] for t in c.get("/api/tracks").json()]
+
+
+def test_sign_up_needs_the_invite(server, deleted, monkeypatch):
+    assert sign_up(server, "ann", invite="guess")[1].status_code == 403, "wrong invite: refused"
+    monkeypatch.setattr(server, "INVITE", "")
+    assert sign_up(server, "ann", invite="")[1].status_code == 403, "no invite set: sign-up closed"
+
+
+def test_first_account_gets_every_song_the_second_none(server, deleted):
+    old = server._import(b"an old song", "Old.mp3")["id"]
+    a, r = sign_up(server, "Ann")
+    assert r.json() == {"name": "ann"} and a.get("/api/me").json() == {"name": "ann"}, "names are lowercased"
+    assert old in ids(a), "the first account has the songs already there"
+    b, _ = sign_up(server, "bob")
+    assert ids(b) == [], "the second account starts empty"
+
+
+def test_wrong_password_and_tampered_cookie_are_refused(server, deleted):
+    a, _ = sign_up(server, "ann")
+    sign_up(server, "bob")
+    c = TestClient(server.app, base_url="https://testserver")
+    assert c.post("/api/login", json={"name": "ann", "password": "wrong!"}).status_code == 401, "wrong password"
+    assert c.post("/api/login", json={"name": "ann", "password": "secret1"}).status_code == 200, "right password"
+    sig = a.cookies["mydj_user"].split(".")[1]
+    for forged in ["bob." + sig, "ann." + "0" * 64, "ann"]:
+        t = TestClient(server.app, base_url="https://testserver", cookies={"mydj_user": forged})
+        assert t.get("/api/tracks").status_code == 401, f"forged cookie {forged[:8]}… let in"
+    assert "secret1" not in server.USERS.read_text(), "users.json holds the plain password"
+
+
+def test_songs_are_shared_but_each_list_is_its_own(server, deleted):
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    tid = a.post("/api/tracks", files={"file": ("Both.mp3", b"same song bytes")}).json()["id"]
+    assert tid in ids(a) and tid not in ids(b), "ann's import shows only for ann"
+    assert b.post("/api/tracks", files={"file": ("Both.mp3", b"same song bytes")}).json()["id"] == tid, "one song, not two"
+    assert tid in ids(b)
+    server._update(tid, status="ready")
+    assert a.delete(f"/api/tracks/{tid}").status_code == 200
+    assert tid not in ids(a) and tid in ids(b) and deleted == [], "ann's delete leaves it for bob"
+    assert a.delete(f"/api/tracks/{tid}").status_code == 404, "ann no longer has it"
+    assert b.delete(f"/api/tracks/{tid}").status_code == 200
+    assert deleted == [tid] and not (server.DATA / tid).exists(), "the last delete removes the song"
+    assert json.loads(server.USERS.read_text())["bob"]["songs"] == [], "users.json reflects the delete"

@@ -55,16 +55,13 @@ def test_r2_on_redirects_to_the_track_key(server, monkeypatch):
         "a valid song path should redirect to its tracks/ key"
 
 
-def test_key_is_required_when_set(server, monkeypatch):
+def test_sign_in_is_required_when_key_set(server, monkeypatch):
     monkeypatch.setattr(server, "KEY", "k3y")
-    c = TestClient(server.app)
-    assert c.get("/api/tracks").status_code == 401, "no key: refused"
-    assert c.get("/api/tracks", headers={"X-Mydj-Key": "wrong"}).status_code == 401, "wrong key: refused"
-    assert c.get("/api/tracks", headers={"X-Mydj-Key": "k3y"}).status_code == 200, "header key: allowed"
-    r = c.get("/?key=k3y", follow_redirects=False)
-    assert r.status_code == 303 and "httponly" in r.headers["set-cookie"].lower() and "secure" in r.headers["set-cookie"].lower(), \
-        "the key link sets a secure, HttpOnly cookie"
-    assert TestClient(server.app, cookies={"mydj_key": "k3y"}).get("/api/tracks").status_code == 200, "cookie key: allowed"
+    c = TestClient(server.app, base_url="https://testserver")
+    assert c.get("/api/tracks").status_code == 401, "no cookie: refused"
+    assert c.get("/api/tracks", headers={"X-Mydj-Key": "k3y"}).status_code == 401, "the old key header is gone"
+    assert c.get("/?key=k3y", follow_redirects=False).headers["location"] == "/login", "the old key link is gone"
+    assert c.get("/login").status_code == 200, "the sign-in page is open"
 
 
 def test_a_dropped_song_is_imported_once(server, monkeypatch):
