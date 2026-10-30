@@ -135,4 +135,4 @@ def match_playlist(source: str, name: str, songs: list[dict], capped: bool) -> t
         matches = list(pool.map(lambda song: _match(song, source), songs))
     found = list({m["id"]: m for m in matches if m}.values())  # a video once, at its first place
     return found, {"source": source, "playlist": name, "found": len(songs), "matched": len(found),
-                   "skipped": len(songs) - len(found), "capped": capped}
+                   "skipped": sum(m is None for m in matches), "capped": capped}

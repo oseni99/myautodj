@@ -377,6 +377,7 @@ def youtube_search(q: str, response: Response):
         try:
             results, note = service.import_playlist(q)
         except ValueError as e:
+            print(f"playlist import failed: {e.__cause__!r}", flush=True)  # the page only says "may be private"
             raise HTTPException(400, str(e))
         response.headers["X-Import-Note"] = json.dumps(note)  # ASCII-escaped, so header-safe
     else:

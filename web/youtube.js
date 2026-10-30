@@ -15,7 +15,7 @@
       results = await res.json();
       const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
       note = n ? `${n.source} playlist '${n.playlist}': ${n.matched} of ${n.found} songs matched on YouTube; ${n.skipped} skipped.`
-        + (n.capped ? ` ${n.source} shows only the first ${n.found} songs.` : "") : "";
+        + (n.capped ? ` ${n.source} shows at most ${n.found} songs, so a longer playlist was cut short.` : "") : "";
       fromLink = q.startsWith("http");
       render();
     } catch {
