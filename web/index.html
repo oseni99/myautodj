@@ -38,9 +38,9 @@
 <h1>Auto-DJ test bench</h1>
 
 <div id="drop">Drop songs here, or <input type="file" id="pick" multiple accept="audio/*"></div>
-<p class="muted">Songs folder: <code id="libPath">…</code> <button id="libOpen">Open in Finder</button><br>
-Anything you save or download into that folder shows up here automatically; delete it there to remove it.
-Each song is analysed, then split into stems (first 4.5 minutes), one song at a time.</p>
+<p class="muted"><span id="libFolder">Songs folder: <code id="libPath">…</code> <button id="libOpen">Open in Finder</button><br>
+Anything you save or download into that folder shows up here automatically; delete it there to remove it.<br></span>
+Each song is analysed, then split into stems (first 4.5 minutes).</p>
 
 <div id="mix">
   <h2>Mix</h2>
@@ -210,11 +210,13 @@ const inMix = t => {
 };
 const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); incoming = []; saveIncoming(); savePicks(); refresh(); };
-setInterval(refresh, 2000);
+// Not while the tab is hidden: each request keeps the cloud app (and its bill) running.
+setInterval(() => document.hidden || refresh(), 2000);
+document.addEventListener("visibilitychange", () => document.hidden || refresh());
 refresh();
 fetch(API + "/api/library").then(r => r.json()).then(l => {
   document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~");
-  document.getElementById("libOpen").hidden = !!l.cloud;
+  document.getElementById("libFolder").hidden = !!l.cloud;  // in the cloud the bucket is the library
 });
 document.getElementById("libOpen").onclick = () => fetch(API + "/api/library/open", { method: "POST" });
 

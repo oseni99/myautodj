@@ -6,6 +6,8 @@ It runs server.py in cloud mode (MYDJ_CLOUD=1): the R2 bucket is the library and
 work goes to mydj-worker. YouTube downloads go out through the home network over Tailscale,
 as cloud/phase0.py proved. Every request needs the key in the Modal secret "mydj-web"
 (MYDJ_KEY); open the page once as /?key=... and a cookie carries it from then on.
+Deploy only when nothing is importing: the old and new containers overlap briefly, and both
+would pick up the unfinished songs.
 """
 import sys
 from pathlib import Path
