@@ -137,6 +137,8 @@ async function upload(files) {
 
 async function refresh() {
   tracks = await (await fetch(API + "/api/tracks")).json();
+  // Someone else signed in from another tab: this page still holds the last person's queue and ticks.
+  if (cookieName() !== me) return location.reload();
   // Tick before inMix first sees the track, or it would start unticked.
   const joined = tracks.filter(t => plannable(t) && incoming.some(i => i.id === t.youtube_id));
   if (joined.length) {
@@ -205,7 +207,8 @@ async function showPreparing() {
 }
 // Each person's queued songs and ticks are kept under their name, so whoever signs in next on this
 // browser never inherits them. The server sets the readable mydj_name cookie; locally there's none.
-const me = (document.cookie.match(/(?:^|; )mydj_name=([^;]*)/) || [])[1] || "";
+const cookieName = () => (document.cookie.match(/(?:^|; )mydj_name=([^;]*)/) || [])[1] || "";
+const me = cookieName();
 function storeKey(key) {
   const mine = me ? `${key}:${me}` : key;
   try {  // lists saved before names existed belong to whoever signs in first
