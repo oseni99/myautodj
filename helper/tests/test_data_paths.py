@@ -90,3 +90,9 @@ def test_two_quick_deletes_give_one_delete_and_one_not_found(server, monkeypatch
         p.join()
     assert sorted(codes) == [200, 404], f"the second press should find it gone, not fail: {codes}"
     assert (tmp_path / ".Trash" / "Twice.mp3").exists(), "with R2 off the original goes to the Mac's Trash"
+
+
+def test_page_scripts_carry_a_fingerprint(server):
+    page = TestClient(server.app).get("/").text
+    assert f'/web/mix.js?v={server._SCRIPTS}"' in page and 'src="/web/mix.js"' not in page, \
+        "a new page must never load an old saved script"

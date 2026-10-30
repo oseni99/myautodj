@@ -636,7 +636,7 @@ def jam_page(code: str, request: Request):
             if code in _jams:
                 _jams[code]["guests"].append(user)
                 _save_jams()
-    return FileResponse(WEB / "jam.html")
+    return _page("jam.html")
 
 
 class StemOrder(BaseModel):
@@ -784,9 +784,19 @@ def login_page():
     return FileResponse(WEB / "login.html")
 
 
+# Script addresses carry a fingerprint of the scripts, so a browser can never pair a new page with an
+# old saved script (a host once got the new page with the old mix.js, which ignored the jam).
+_SCRIPTS = hashlib.sha1(b"".join(p.read_bytes() for p in sorted(WEB.glob("*.js")))).hexdigest()[:10]
+
+
+def _page(name: str) -> Response:
+    html = (WEB / name).read_text().replace('.js"></script>', f'.js?v={_SCRIPTS}"></script>')
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
 app.mount("/web", StaticFiles(directory=WEB), name="web")
 
 
 @app.get("/")
 def index():
-    return FileResponse(WEB / "index.html")
+    return _page("index.html")
