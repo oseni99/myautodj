@@ -182,13 +182,14 @@
       .catch(e => { renders.delete(clipKey(s)); throw e; }));
     return renders.get(clipKey(s));
   }
+  async function decodeClip(urls, map) {
+    const bufs = await Promise.all(STEMS.map(async st => ctx.decodeAudioData(await (await fetch(urls[st])).arrayBuffer())));
+    return { bufs: Object.fromEntries(STEMS.map((st, i) => [st, bufs[i]])), map, inv: map.map(([o, p]) => [p, o]) };
+  }
+  const originalClip = t => decodeClip(t.stems, [[0, 0], [t.stem_seconds, t.stem_seconds]]);
   function loadClip(s) {
-    if (!cache.has(clipKey(s))) cache.set(clipKey(s), (async () => {
-      let urls = s.t.stems, map = [[0, 0], [s.t.stem_seconds, s.t.stem_seconds]];
-      if (rides(s)) ({ stems: urls, map } = await requestRender(s));
-      const bufs = await Promise.all(STEMS.map(async st => ctx.decodeAudioData(await (await fetch(urls[st])).arrayBuffer())));
-      return { bufs: Object.fromEntries(STEMS.map((st, i) => [st, bufs[i]])), map, inv: map.map(([o, p]) => [p, o]) };
-    })());
+    if (!cache.has(clipKey(s))) cache.set(clipKey(s), rides(s)
+      ? requestRender(s).then(({ stems, map }) => decodeClip(stems, map)) : originalClip(s.t));
     return cache.get(clipKey(s));
   }
 
@@ -383,18 +384,33 @@
   }
 
   // ---------- driver ----------
+  const EARLY_LEAD = 60;
   async function startMix(idx, pos) {
     stopMix();
     running = true; currentIdx = idx;
     const id = ++startId; // a newer start (Skip while loading) supersedes this one
-    $("mixNow").textContent = "Preparing key-locked stems… (first time takes up to a minute per song)";
-    const [clip] = await Promise.all([loadClip(plan[idx]), plan[idx + 1] && loadClip(plan[idx + 1])]);
+    const s = plan[idx], from = Math.max(s.entry, pos ?? s.entry);
+    const failed = e => {
+      if (!running || id !== startId) return;
+      stopMix(); $("mixNow").textContent = `Couldn't prepare ${name(s.t)} (${e.message}). Press Play to try again.`;
+    };
+    // Up to its first tempo change a render is the original stems, copied, so a song
+    // that starts at its own speed plays them at once and the render takes over when
+    // it arrives. Only with EARLY_LEAD seconds to spare, so a slow render still beats the change.
+    const moves = s.curve.findIndex(k => k[1] !== 1), early = moves > 0 && s.curve[moves - 1][0] - from >= EARLY_LEAD;
+    $("mixNow").textContent = early ? "Loading…" : "Preparing key-locked stems… (first time takes up to a minute per song)";
+    const rendered = loadClip(s);
+    if (plan[idx + 1]) loadClip(plan[idx + 1]);
+    let clip;
+    try { clip = await (early ? originalClip(s.t) : rendered); } catch (e) { return failed(e); }
     if (!running || id !== startId) return;
-    current = startDeck(plan[idx], clip, ctx.currentTime + 0.1, Math.max(plan[idx].entry, pos ?? plan[idx].entry), 1);
+    const d = current = startDeck(s, clip, ctx.currentTime + 0.1, from, 1);
     decks = [current];
-    if (isLast(idx)) endOfSet(current);
-    scheduleNext();
     $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
+    if (isLast(idx)) endOfSet(current);
+    // Transitions are timed from the deck's map, so the next one waits for the render.
+    if (early) try { await swapClip(d, s); } catch (e) { return failed(e); }
+    if (running && current === d) scheduleNext();
   }
 
   async function scheduleNext() {
