@@ -36,15 +36,28 @@ $("switch").onclick = e => {
   $("switch").textContent = signingUp ? "Have an account? Sign in" : "New here? Sign up";
   $("password").autocomplete = signingUp ? "new-password" : "current-password";
 };
+const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "err" : "muted"; };
 $("form").onsubmit = async e => {
   e.preventDefault();
   const body = { name: $("name").value, password: $("password").value, invite: $("invite").value,
     next: new URLSearchParams(location.search).get("next") ?? "" };
-  const r = await fetch(signingUp ? "/api/signup" : "/api/login",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
-  const detail = (await r.json().catch(() => ({}))).detail;
-  $("msg").textContent = typeof detail === "string" ? detail : "Fill in every field.";
+  // Greyed out until the answer comes, so a second tap can't sign up the same name twice.
+  $("go").disabled = true; $("switch").hidden = true;
+  say(signingUp ? "Creating your account…" : "Signing in…");
+  // After 20 idle minutes the app sleeps, and waking it takes up to about 30 seconds.
+  const slow = setTimeout(() => say("Waking the app up. The first visit after a while takes up to 30 seconds…"), 3000);
+  try {
+    const r = await fetch(signingUp ? "/api/signup" : "/api/login",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
+    const detail = (await r.json().catch(() => ({}))).detail;
+    say(typeof detail === "string" ? detail : "Fill in every field.", true);
+  } catch {
+    say("Couldn't reach the app. Check your connection and try again.", true);
+  } finally {
+    clearTimeout(slow);
+    $("go").disabled = false; $("switch").hidden = false;
+  }
 };
 </script>
 </body>
