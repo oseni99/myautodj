@@ -8,6 +8,7 @@ fastapi
 uvicorn[standard]
 python-multipart
 boto3  # R2 bucket (S3 API)
+modal  # sends the heavy work to cloud/worker.py when R2 is on
 python-dotenv  # reads helper/r2.env
 beat-this @ git+https://github.com/CPJKU/beat_this.git
 yt-dlp[default]  # YouTube search/download; uses Node (already installed) as its JS runtime
