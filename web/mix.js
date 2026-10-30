@@ -170,16 +170,22 @@
   // Stems for a planned song. They're the originals if its tempo never moves, or else
   // a key-locked render from the helper. `map` pairs buffer time with song position.
   const clipKey = s => s.t.id + JSON.stringify(s.curve);
+  const rides = s => s.curve.some(k => k[1] !== 1);
+  // The helper's render of a planned song, asked for once, so a render started ahead
+  // (renderAhead) is the same request Play then waits on.
+  const renders = new Map();
+  function requestRender(s) {
+    if (!renders.has(clipKey(s))) renders.set(clipKey(s), fetch(`/api/tracks/${s.t.id}/render`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ start: s.entry, end: s.end, curve: s.curve }),
+    }).then(r => r.ok ? r.json() : Promise.reject(new Error(`render failed (${r.status})`)))
+      .catch(e => { renders.delete(clipKey(s)); throw e; }));
+    return renders.get(clipKey(s));
+  }
   function loadClip(s) {
     if (!cache.has(clipKey(s))) cache.set(clipKey(s), (async () => {
       let urls = s.t.stems, map = [[0, 0], [s.t.stem_seconds, s.t.stem_seconds]];
-      if (s.curve.some(k => k[1] !== 1)) {
-        const r = await (await fetch(`/api/tracks/${s.t.id}/render`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start: s.entry, end: s.end, curve: s.curve }),
-        })).json();
-        urls = r.stems; map = r.map;
-      }
+      if (rides(s)) ({ stems: urls, map } = await requestRender(s));
       const bufs = await Promise.all(STEMS.map(async st => ctx.decodeAudioData(await (await fetch(urls[st])).arrayBuffer())));
       return { bufs: Object.fromEntries(STEMS.map((st, i) => [st, bufs[i]])), map, inv: map.map(([o, p]) => [p, o]) };
     })());
@@ -503,7 +509,18 @@
   // running mix skips the rest until they're ready.
   const ticked = () => tracks.filter(t => plannable(t) && seen.has(t.id) && !excluded.has(t.id));
   const ready = t => t.status === "ready";
-  let setlist = { order: [], steps: [] }, setlistKey = "", stemOrder = "";
+  let setlist = { order: [], steps: [] }, setlistKey = "", stemOrder = "", aheadTimer = null;
+
+  // Once the set stops changing, render its first songs on the helper, so Play finds
+  // them done. Only the helper keeps them (in the bucket); nothing downloads yet.
+  function renderAhead() {
+    clearTimeout(aheadTimer);
+    aheadTimer = setTimeout(() => {
+      if (running) return;
+      for (const s of makePlan(setlist.order.filter(ready)).slice(0, 3))
+        if (rides(s)) requestRender(s).catch(() => {});  // Play asks again if this one failed
+    }, 4000);
+  }
 
   // Recompute the planned order when the ticked songs, their genres or status, or the
   // shape change; during a mix, replan what's still to come and mark where the mix is.
@@ -527,6 +544,7 @@
       stemOrder = waiting;
       fetch("/api/stem-order", { method: "POST", headers: { "Content-Type": "application/json" }, body: waiting });
     }
+    if (!running) renderAhead();
     // The lined-up transition is already scheduled, so label it as it will play, not by the menu.
     const stepNote = i => i === currentIdx && next?.style === "reset"
       ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;

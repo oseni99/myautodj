@@ -7,10 +7,12 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadError
 
 # yt-dlp needs a JavaScript runtime for YouTube; Node is already installed.
 _BASE = {"quiet": True, "no_warnings": True, "noprogress": True}
@@ -103,8 +105,15 @@ def download(video_id: str, folder: Path, progress) -> Path:
                     {"key": "FFmpegExtractAudio", "preferredcodec": "best"},
                     {"key": "FFmpegMetadata", "add_metadata": True},
                 ]}
-        with YoutubeDL(opts) as y:
-            info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        for attempt in (1, 2):
+            try:
+                with YoutubeDL(opts) as y:
+                    info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+                break
+            except DownloadError as e:  # a bot check is often a one-off, so try once more
+                if attempt == 2 or "not a bot" not in str(e):
+                    raise
+                time.sleep(10)
         files = [f for f in Path(tmp).iterdir() if f.is_file()]
         if not files:
             raise RuntimeError("download produced no audio file")
