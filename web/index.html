@@ -82,7 +82,7 @@
 <p class="muted">Best versions first: label uploads ("Provided to YouTube by…") and official audio. Downloads the audio only, best quality, no conversion, into your songs folder.</p>
 <div id="ytResults"></div>
 
-<h2>Songs</h2>
+<h2 id="songsHead">Songs</h2>
 <table>
   <thead><tr><th>In mix</th><th>Song</th><th>Status</th><th>Tempo</th><th>Key</th><th>Genre</th><th>Length</th><th>Quality</th><th>Stems</th><th>Exit point</th></tr></thead>
   <tbody id="rows"></tbody>
@@ -159,14 +159,17 @@ async function refresh() {
   const rows = document.getElementById("rows");
   if (rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return; // don't close a genre menu mid-pick
   rows.innerHTML = "";
-  for (const t of tracks) {
+  // During a jam the table is the jam's songs, guests' included; your own library is on the jam page.
+  const jamming = !!window.jamSongs;
+  document.getElementById("songsHead").textContent = jamming ? "Songs in this jam" : "Songs";
+  for (const t of window.jamSongs ?? tracks) {
     const a = t.analysis || {};
     const tr = document.createElement("tr");
     if (t.status === "ready") { tr.dataset.ready = 1; tr.onclick = () => open(t); }
     if (sel && sel.id === t.id) tr.className = "sel";
     tr.innerHTML = `
-      <td>${plannable(t) ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
-      <td>${esc(t.title)} <button class="del" title="Move this song to the Trash">Delete</button></td>
+      <td>${jamming ? (plannable(t) ? "✓" : "") : plannable(t) ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
+      <td>${esc(t.title)}${jamming ? ` <span class=muted>· added by ${esc(window.jamBy.get(t.id) ?? "?")}</span>` : ` <button class="del" title="Move this song to the Trash">Delete</button>`}</td>
       <td class="${t.status === "error" ? "err" : ""}">${t.status === "planned" ? "planned, waiting for stems" : t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
       <td>${a.bpm ?? "–"}${a.tempo_note ? `<br><span class=muted>${a.raw_bpm} ${a.tempo_note}</span>` : ""}${a.beat_error_ms != null ? `<br><span class=muted>beat grid ±${a.beat_error_ms}ms ${a.beat_error_ms < 15 ? "(steady)" : "(loose)"}</span>` : ""}</td>
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
@@ -177,7 +180,7 @@ async function refresh() {
       <td>${a.exit ? (a.exit.time != null ? fmt(a.exit.time) : "outro") + `<br><span class=muted>${a.exit.reason}</span>` : "–"}</td>`;
     const box = tr.querySelector("input[type=checkbox]");
     if (box) box.onclick = e => { e.stopPropagation(); excluded[box.checked ? "delete" : "add"](t.id); savePicks(); window.showSetlist?.(); };
-    tr.querySelector("button.del").onclick = async e => {
+    if (!jamming) tr.querySelector("button.del").onclick = async e => {
       e.stopPropagation();
       const st = window.mixState?.();
       if (st?.running && (st.current?.t.id === t.id || st.next?.B.t.id === t.id))
@@ -222,6 +225,7 @@ async function refreshJam() {
   const jam = await (await fetch(API + "/api/jams/mine")).json();
   window.jamCode = jam?.code;
   window.jamSongs = jam?.tracks ?? null;
+  window.jamBy = new Map(jam?.songs.map(s => [s.id, s.by]) ?? []);  // who added each song
   const el = id => document.getElementById(id);
   el("jamBox").hidden = false;
   el("jamStart").hidden = !!jam;
