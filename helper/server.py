@@ -271,7 +271,10 @@ def _add_to(user: str | None, tid: str) -> None:
 def _mine(user: str | None) -> list[Path]:
     """The person's songs' meta.json files, oldest first; every song with sign-in off."""
     metas = sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)
-    return [p for p in metas if p.parent.name in _users[user]["songs"]] if user else metas
+    if not user:
+        return metas
+    mine = set(_users[user]["songs"])  # a set, so each check is one lookup, not a scan of the list
+    return [p for p in metas if p.parent.name in mine]
 
 
 def _import(body: bytes, filename: str, user: str | None = None, **extra) -> dict:
