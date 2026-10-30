@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -31,9 +31,9 @@ import stretch
 import youtube
 
 ROOT = Path(__file__).parent
-DATA = ROOT / "data"
+DATA = Path(os.environ.get("MYDJ_DATA", ROOT / "data")).expanduser()
 WEB = ROOT.parent / "web"
-DATA.mkdir(exist_ok=True)
+DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
 # Only split what a 4-minute set can use (plus room for the exit blend).
 STEM_WINDOW = 270.0
@@ -49,7 +49,6 @@ async def _fresh_page(request, call_next):
     if request.url.path == "/" or request.url.path.startswith("/web/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
-jobs: "queue.Queue[str]" = queue.Queue()
 _model = None
 
 
@@ -62,13 +61,19 @@ def _read_meta(tid: str) -> dict:
 
 
 def _write_meta(tid: str, meta: dict) -> None:
-    _meta_path(tid).write_text(json.dumps(meta))
+    tmp = _meta_path(tid).with_suffix(".tmp")  # replaced whole, so the page never reads half a file
+    tmp.write_text(json.dumps(meta))
+    tmp.replace(_meta_path(tid))
+
+
+_meta_lock = threading.Lock()  # each stage's worker and the page's requests all update meta.json
 
 
 def _update(tid: str, **fields) -> None:
-    meta = _read_meta(tid)
-    meta.update(fields)
-    _write_meta(tid, meta)
+    with _meta_lock:
+        meta = _read_meta(tid)
+        meta.update(fields)
+        _write_meta(tid, meta)
 
 
 def _decode(path: Path, seconds: float | None = None) -> np.ndarray:
@@ -98,7 +103,7 @@ def _separate(tid: str, src: Path) -> dict:
     t0 = time.time()
     with torch.no_grad():
         out = apply_model(_get_model(), ((wav - mean) / std)[None], device=DEVICE,
-                          split=True, overlap=0.25, progress=False)[0]
+                          split=True, overlap=0.1, progress=False)[0]
     took = time.time() - t0
     out = out * std + mean
     stems = {}
@@ -114,48 +119,109 @@ def _separate(tid: str, src: Path) -> dict:
 
 # Genre lookups run online in the background, alongside downloads and stem splitting.
 _lookups = ThreadPoolExecutor(4)
+_found: dict[str, Future] = {}  # song id -> its genre lookup, until the song is ready
+
+# A song moves through stages, each run by its own worker so the next song's analysis
+# and the last song's finishing run while the GPU splits stems:
+#   queued -> analysing -> planned -> splitting stems -> finishing -> ready (or error)
+# "planned": the quick analysis is in, so the page can place the song in the set.
+# "ready": stems and the full analysis are in, so the mix can play it.
+jobs: "queue.Queue[str]" = queue.Queue()        # queued, for the analysis worker
+_finishing: "queue.Queue[str]" = queue.Queue()  # stems split, for the finish worker
+_planned: list[str] = []                        # waiting for the GPU, oldest first
+_stem_order: list[str] = []                     # the page's order: the next song to play is split first
+_stems_cv = threading.Condition()
 
 
-def _process(tid: str) -> None:
-    meta = _read_meta(tid)
-    src = DATA / tid / meta["file"]
+def _advance(tid: str, status: str, **fields) -> None:
+    """Move a song to `status` and hand it to the worker for that stage."""
+    _update(tid, status=status, **fields)
+    if status == "queued":
+        jobs.put(tid)
+    elif status == "planned":
+        with _stems_cv:
+            if tid not in _planned:
+                _planned.append(tid)
+                _stems_cv.notify()
+    elif status == "finishing":
+        _finishing.put(tid)
+
+
+def _look_up(tid: str, meta: dict) -> None:
     # Looked up once; a song not found yet is tried again (e.g. after renaming the file).
-    found = None if meta.get("genre_lookup") else _lookups.submit(genre.find, str(src), meta["title"])
-    try:
-        _update(tid, status="analysing")
-        t0 = time.time()
-        result = analysis.analyse(str(src))
-        _update(tid, status="splitting stems", analysis=result,
-                analysis_time=round(time.time() - t0, 1))
-
-        have = all((DATA / tid / f"{s}.flac").exists() for s in ("drums", "bass", "other", "vocals"))
-        stems = {k: meta[k] for k in ("stems", "stem_seconds", "stem_time", "stem_speed")} \
-            if have and "stems" in meta else _separate(tid, src)
-        drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
-        analysis.refine_grid(result, drums.mean(axis=1))
-        result["hits"] = analysis.extract_hits(drums, DATA / tid, f"/data/{tid}")
-        bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
-        if found:
-            _update(tid, genre_lookup=found.result())
-        analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1), _read_meta(tid).get("genre_lookup"))
-        vocals, _ = sf.read(DATA / tid / "vocals.flac", dtype="float32")
-        analysis.add_vocal_activity(result, vocals.mean(axis=1))
-        result["exit"] = analysis.suggest_exit(result)
-        _update(tid, status="ready", analysis=result, **stems)
-    except Exception as e:  # surface the failure on the page
-        _update(tid, status="error", error=f"{type(e).__name__}: {e}")
+    if not meta.get("genre_lookup"):
+        _found[tid] = _lookups.submit(genre.find, str(DATA / tid / meta["file"]), meta["title"])
 
 
-def _worker() -> None:
+def _analyse(tid: str) -> None:
+    meta = _read_meta(tid)
+    _look_up(tid, meta)
+    _update(tid, status="analysing")
+    t0 = time.time()
+    result = analysis.analyse(str(DATA / tid / meta["file"]))
+    lookup = meta.get("genre_lookup")
+    if tid in _found:
+        try:  # planning shouldn't wait on the network; the finish stage uses the answer
+            lookup = _found[tid].result(timeout=1)
+        except TimeoutError:
+            pass
+    analysis.add_plan_features(result, str(DATA / tid / meta["file"]), lookup)
+    _advance(tid, "planned", analysis=result, analysis_time=round(time.time() - t0, 1))
+
+
+def _next_planned() -> str:
+    with _stems_cv:
+        _stems_cv.wait_for(lambda: _planned)
+        rank = {t: i for i, t in enumerate(_stem_order)}
+        tid = min(_planned, key=lambda t: rank.get(t, len(rank)))  # min keeps the oldest among unranked songs
+        _planned.remove(tid)
+        return tid
+
+
+def _split(tid: str) -> None:
+    meta = _read_meta(tid)
+    have = all((DATA / tid / f"{s}.flac").exists() for s in ("drums", "bass", "other", "vocals"))
+    if not (have and "stems" in meta):
+        _update(tid, status="splitting stems")
+        _update(tid, **_separate(tid, DATA / tid / meta["file"]))
+    _advance(tid, "finishing")
+
+
+def _finish(tid: str) -> None:
+    meta = _read_meta(tid)
+    src, result = DATA / tid / meta["file"], meta["analysis"]
+    drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
+    analysis.refine_grid(result, drums.mean(axis=1))
+    result["hits"] = analysis.extract_hits(drums, DATA / tid, f"/data/{tid}")
+    bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
+    if tid in _found:
+        _update(tid, genre_lookup=_found.pop(tid).result())
+    analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1), _read_meta(tid).get("genre_lookup"))
+    vocals, _ = sf.read(DATA / tid / "vocals.flac", dtype="float32")
+    analysis.add_vocal_activity(result, vocals.mean(axis=1))
+    result["exit"] = analysis.suggest_exit(result)
+    _advance(tid, "ready", analysis=result)
+
+
+def _worker(take, stage) -> None:
     while True:
-        _process(jobs.get())
+        tid = take()
+        try:
+            stage(tid)
+        except Exception as e:  # surface the failure on the page
+            _update(tid, status="error", error=f"{type(e).__name__}: {e}")
 
 
-threading.Thread(target=_worker, daemon=True).start()
-# Pick up anything left unfinished when the helper last stopped.
+for _take, _stage in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish)):
+    threading.Thread(target=_worker, args=(_take, _stage), daemon=True).start()
+# Pick up anything left unfinished when the helper last stopped, at the stage it reached.
 for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
-    if json.loads(_p.read_text())["status"] not in ("ready", "error"):
-        jobs.put(_p.parent.name)
+    _m = json.loads(_p.read_text())
+    if _m["status"] in ("planned", "splitting stems", "finishing") and _m.get("analysis"):
+        _look_up(_m["id"], _m)
+        _advance(_m["id"], "planned")
+    elif _m["status"] not in ("ready", "error"):
+        _advance(_m["id"], "queued")
 
 
 # ---------- music library ----------
@@ -175,8 +241,7 @@ def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
         _update(tid, library_path=str(library_path), missing=False, **extra)
         meta = _read_meta(tid)
         if meta["status"] == "error":
-            _update(tid, status="queued")
-            jobs.put(tid)
+            _advance(tid, "queued")
         return _read_meta(tid)
     folder = DATA / tid
     folder.mkdir(exist_ok=True)
@@ -185,8 +250,8 @@ def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
     meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
             "status": "queued", "library_path": str(library_path), **extra}
     _write_meta(tid, meta)
-    jobs.put(tid)
-    return meta
+    _advance(tid, "queued")
+    return _read_meta(tid)
 
 
 def _scan_library() -> None:
@@ -244,7 +309,7 @@ def delete_track(tid: str):
         raise HTTPException(404)
     meta = _read_meta(tid)
     if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
-        raise HTTPException(409, "Still being analysed. Try again once it's ready.")
+        raise HTTPException(409, "Still being prepared. Try again once it's ready.")
     with _lib_lock:
         lp = meta.get("library_path")
         if lp and Path(lp).exists():
@@ -280,7 +345,7 @@ def list_tracks():
 
 # ---------- YouTube ----------
 downloads: dict[str, dict] = {}  # video id -> progress shown on the page
-_downloader = ThreadPoolExecutor(4)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
+_downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
 def _download(vid: str) -> None:
@@ -330,6 +395,19 @@ def youtube_downloads():
     return list(downloads.values())
 
 
+class StemOrder(BaseModel):
+    ids: list[str]
+
+
+@app.post("/api/stem-order")
+def stem_order(req: StemOrder):
+    """The page's planned order of songs still waiting for stems; the GPU takes them in this order."""
+    global _stem_order
+    with _stems_cv:
+        _stem_order = req.ids
+    return {"ok": True}
+
+
 @app.get("/api/library")
 def library_info():
     return {"path": str(LIBRARY)}
@@ -360,8 +438,7 @@ def reanalyse_all():
     """Re-run analysis on every song, keeping the stems already made."""
     ids = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
     for tid in ids:
-        _update(tid, status="queued")
-        jobs.put(tid)
+        _advance(tid, "queued")
     return {"queued": len(ids)}
 
 

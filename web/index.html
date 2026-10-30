@@ -105,6 +105,8 @@ const STEMS = ["drums", "bass", "other", "vocals"];
 let tracks = [], sel = null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// Analysed enough to place in the set; it can play once its status is "ready" (stems split).
+const plannable = t => t.analysis?.camelot && t.status !== "error";
 
 // ---------- upload & list ----------
 const drop = document.getElementById("drop");
@@ -124,7 +126,7 @@ async function upload(files) {
 async function refresh() {
   tracks = await (await fetch(API + "/api/tracks")).json();
   // Tick before inMix first sees the track, or it would start unticked.
-  const joined = tracks.filter(t => t.status === "ready" && incoming.some(i => i.id === t.youtube_id));
+  const joined = tracks.filter(t => plannable(t) && incoming.some(i => i.id === t.youtube_id));
   if (joined.length) {
     for (const t of joined) { seen.add(t.id); excluded.delete(t.id); }
     incoming = incoming.filter(i => !joined.some(t => t.youtube_id === i.id));
@@ -139,9 +141,9 @@ async function refresh() {
     if (t.status === "ready") { tr.dataset.ready = 1; tr.onclick = () => open(t); }
     if (sel && sel.id === t.id) tr.className = "sel";
     tr.innerHTML = `
-      <td>${t.status === "ready" ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
+      <td>${plannable(t) ? `<input type=checkbox data-id="${t.id}" ${inMix(t) ? "checked" : ""}>` : ""}</td>
       <td>${esc(t.title)} <button class="del" title="Move this song to the Trash">Delete</button></td>
-      <td class="${t.status === "error" ? "err" : ""}">${t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
+      <td class="${t.status === "error" ? "err" : ""}">${t.status === "planned" ? "planned, waiting for stems" : t.status}${t.error ? "<br><span class=muted>" + t.error + "</span>" : ""}</td>
       <td>${a.bpm ?? "–"}${a.tempo_note ? `<br><span class=muted>${a.raw_bpm} ${a.tempo_note}</span>` : ""}${a.beat_error_ms != null ? `<br><span class=muted>beat grid ±${a.beat_error_ms}ms ${a.beat_error_ms < 15 ? "(steady)" : "(loose)"}</span>` : ""}</td>
       <td>${a.camelot ?? "–"}<br><span class=muted>${a.key ?? ""}</span></td>
       <td>${a.genre_guess ? `<select class="genre" title="${esc(t.genre ? "set by you" : "detected: " + a.genre_reason)}">${Object.entries(GENRE_NAMES).map(([g, n]) => `<option value="${g}" ${genreOf(t) === g ? "selected" : ""}>${n}${t.genre || g !== genreOf(t) ? "" : "?"}</option>`).join("")}</select><br><span class=muted>${esc(t.genre ? "set by you" : a.genre_reason)}</span>${a.groove === false ? `<br><span class=err>${a.groove_note}: crossfades only</span>` : ""}` : "–"}</td>
@@ -189,7 +191,7 @@ async function showPreparing() {
     return `<li class="${(t ?? s)?.status === "error" ? "err" : ""}">${esc(i.title)} · ${esc(status)}</li>`;
   }).join("") + "</ul>";
 }
-// Playlist songs that join the mix by themselves once they're ready.
+// Playlist songs that join the mix by themselves once they're analysed.
 let incoming = [];
 try { incoming = JSON.parse(localStorage.getItem("incoming") || "[]"); } catch {}
 const saveIncoming = () => { try { localStorage.setItem("incoming", JSON.stringify(incoming)); } catch {} };

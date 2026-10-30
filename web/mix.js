@@ -1,5 +1,5 @@
 // Auto-mix: plays the ticked songs in tempo order and blends each into the
-// next with a stem transition. Uses ctx, tracks, STEMS, fmt, esc and excluded from index.html.
+// next with a stem transition. Uses ctx, tracks, STEMS, fmt, esc, plannable, seen and excluded from index.html.
 //
 // Tempo rides: each song's stems are rendered by the helper along a tempo
 // curve with key lock (pitch unchanged). The outgoing song eases toward a
@@ -449,15 +449,11 @@
     });
   }
 
-  // Songs ticked, unticked or added mid-set. The songs already played, the one
-  // playing and the one lined up stay, and the rest is replanned to follow them.
-  function replanLive(songs, shape) {
-    const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
-    const fixed = plan.slice(0, fixedTo + 1).map(s => s.t), ids = new Set(fixed.map(t => t.id));
-    const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
-    const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
-    if (order.map(t => t.id).join() === plan.map(s => s.t.id).join()) return;
-    const wasLast = fixedTo === currentIdx, cur = current, B = next?.B;
+  // Songs ticked, unticked, added or made ready mid-set. `order` starts with the songs
+  // already played, the one playing and the one lined up, as planned.
+  function replanLive(order) {
+    if (order.map(t => t.id + t.status).join() === plan.map(s => s.t.id + s.t.status).join()) return;
+    const wasLast = isLast(currentIdx), cur = current, B = next?.B;
     plan = makePlan(order, wasLast ? { prev: plan, keep: currentIdx, from: posAt(cur, ctx.currentTime) + 30 } : { prev: plan, keep: currentIdx + 1 });
     if (wasLast) {
       // The playing song now mixes out instead of ending the set.
@@ -503,29 +499,40 @@
     return steady && genreOf(b) !== "other" && (b.analysis.drums_db ?? 0) > -40 ? "bridge" : "echo";
   };
 
-  const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
-  let setlist = { order: [], steps: [] }, setlistKey = "", songsKey = "";
+  // Every plannable song is placed in the set, but only ready ones can play, so a
+  // running mix skips the rest until they're ready.
+  const ticked = () => tracks.filter(t => plannable(t) && seen.has(t.id) && !excluded.has(t.id));
+  const ready = t => t.status === "ready";
+  let setlist = { order: [], steps: [] }, setlistKey = "", stemOrder = "";
 
-  // Recompute the planned order when the ticked songs, genres or shape change;
-  // during a mix, replan what's still to come and mark where the mix is.
+  // Recompute the planned order when the ticked songs, their genres or status, or the
+  // shape change; during a mix, replan what's still to come and mark where the mix is.
   window.showSetlist = () => {
-    const songs = ticked(), shape = $("shape").value, sk = shape + songs.map(t => t.id + genreOf(t)).join();
-    const key = sk + running + currentIdx + $("bigJump").value + $("beatsOn").checked;
+    const songs = ticked(), shape = $("shape").value;
+    const key = shape + songs.map(t => t.id + genreOf(t) + t.status).join() + running + currentIdx + $("bigJump").value + $("beatsOn").checked;
     if (key === setlistKey) return;
     setlistKey = key;
+    const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
     if (running && plan.length) {
-      if (sk !== songsKey) replanLive(songs, shape);
-      const order = plan.map(s => s.t);
+      // The songs played, playing and lined up stay; the rest is planned to follow them.
+      const fixed = plan.slice(0, fixedTo + 1).map(s => s.t), ids = new Set(fixed.map(t => t.id));
+      const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
+      const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
+      replanLive(order.filter(ready));
       setlist = { order, ...planOrder.describe(order, shape) };
     } else setlist = planOrder(songs, shape);
-    songsKey = sk;
-    const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
+    // The GPU splits the songs still waiting in the order they'll play.
+    const waiting = JSON.stringify({ ids: setlist.order.filter(t => !ready(t)).map(t => t.id) });
+    if (waiting !== stemOrder) {
+      stemOrder = waiting;
+      fetch("/api/stem-order", { method: "POST", headers: { "Content-Type": "application/json" }, body: waiting });
+    }
     // The lined-up transition is already scheduled, so label it as it will play, not by the menu.
     const stepNote = i => i === currentIdx && next?.style === "reset"
       ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;
     const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
-      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
+      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${ready(t) ? "" : `preparing · ${t.status} · `}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
@@ -533,9 +540,11 @@
     ctx.resume();
     stopMix();
     showSetlist();
-    if (!setlist.order.length) { $("mixNow").textContent = "Tick at least one ready song first."; return; }
+    if (!setlist.order.length) { $("mixNow").textContent = "Tick at least one song first."; return; }
+    const order = setlist.order.filter(ready);
+    if (!order.length) { $("mixNow").textContent = "No song is ready yet. Wait for the first one to finish preparing."; return; }
     cache.clear();
-    plan = makePlan(setlist.order);
+    plan = makePlan(order);
     startMix(0);
   };
   // Pause freezes the whole mix where it is, mid-song or mid-transition. It stops

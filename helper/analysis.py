@@ -64,13 +64,12 @@ _tracker = None
 def _beat_tracker():
     global _tracker
     if _tracker is None:
-        import torch
         from beat_this.inference import Audio2Beats
-        device = "mps" if torch.backends.mps.is_available() else "cpu"
         # A manually downloaded model in helper/models/ wins over the auto-download.
         local = Path(__file__).parent / "models" / "final0.ckpt"
         ckpt = str(local) if local.exists() else "final0"
-        _tracker = Audio2Beats(checkpoint_path=ckpt, device=device, dbn=False)
+        # CPU (1 to 1.5 s slower per song): stem splitting holds the GPU meanwhile, and two models on MPS at once crash it.
+        _tracker = Audio2Beats(checkpoint_path=ckpt, device="cpu", dbn=False)
     return _tracker
 
 
@@ -241,19 +240,11 @@ def _db(x: np.ndarray) -> float:
     return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-9))
 
 
-def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarray, found: list | None = None) -> None:
-    """Energy signals and a genre guess, used to order songs in a set (stems mono, SR)."""
-    import librosa
-    hits = librosa.onset.onset_detect(y=drums, sr=SR, units="time", hop_length=256)
-    beats = len(drums) / SR * result["bpm"] / 60
-    result["drum_density"] = round(len(hits) / max(beats, 1), 2)  # drum hits per beat
-    result["drums_db"], result["bass_db"] = round(_db(drums), 1), round(_db(bass), 1)
-
-    # The genre comes from the file's tag, else the online lookup (`found`, run while
-    # the stems were split), else a guess from the audio. Stores list amapiano as
-    # "Dance", so its log-drum bass decides between amapiano and house.
+def _guess_genre(result: dict, path: str, found: list | None, log_drum: bool) -> None:
+    # The genre comes from the file's tag, else the online lookup (`found`), else a
+    # guess from the audio. Stores list amapiano as "Dance", so its log-drum bass
+    # (only measurable once the stems are split) decides between amapiano and house.
     tag, bpm = genre.file_tag(path), result["bpm"]
-    log_drum = 108 <= bpm <= 118 and result["bass_db"] - result["drums_db"] > -3.5
     if genre.from_text(tag):
         g, why = genre.from_text(tag), f"file tag '{tag}'"
     elif found:
@@ -267,6 +258,26 @@ def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarra
     else:
         g, why = "afrobeats", "lighter bass / Afrobeats tempo"
     result["genre_guess"], result["genre_reason"] = g, why
+
+
+def add_plan_features(result: dict, path: str, found: list | None = None) -> None:
+    """Genre guess and groove before the stems exist, so the song can be placed in a set.
+    add_set_features replaces them once the stems are split."""
+    _guess_genre(result, path, found, log_drum=False)
+    loose = result["beat_error_ms"] > 25
+    result["groove"], result["groove_note"] = not loose, "loose tempo" if loose else None
+
+
+def add_set_features(result: dict, path: str, drums: np.ndarray, bass: np.ndarray, found: list | None = None) -> None:
+    """Energy signals and a genre guess, used to order songs in a set (stems mono, SR)."""
+    import librosa
+    hits = librosa.onset.onset_detect(y=drums, sr=SR, units="time", hop_length=256)
+    beats = len(drums) / SR * result["bpm"] / 60
+    result["drum_density"] = round(len(hits) / max(beats, 1), 2)  # drum hits per beat
+    result["drums_db"], result["bass_db"] = round(_db(drums), 1), round(_db(bass), 1)
+
+    log_drum = 108 <= result["bpm"] <= 118 and result["bass_db"] - result["drums_db"] > -3.5
+    _guess_genre(result, path, found, log_drum)
 
     # Beat-matching can't work on a wobbly beat grid (live, rubato) or on barely any
     # drums, so those songs get a plain crossfade instead of a stem blend. Drums and
