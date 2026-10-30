@@ -215,6 +215,7 @@ refresh();
 
 // ---------- player ----------
 const ctx = new AudioContext();
+if (navigator.audioSession) navigator.audioSession.type = "playback";  // iPhone: play like a music app, even with the silent switch on
 let buffers = {}, gains = {}, sources = [], startedAt = 0, offset = 0, playing = false;
 let useStems = true, stemOn = { drums: true, bass: true, other: true, vocals: true }, clickOn = false, clickTimer = null;
 
