@@ -73,3 +73,18 @@ def test_sync_missing_queues_only_files_the_bucket_lacks(storage, monkeypatch):
     storage.sync_missing(a + [storage.DATA / "a" / "bass.flac"])  # bass.flac isn't on disk
     queued = sorted(p.relative_to(storage.DATA).as_posix() for p in storage._pending)
     assert queued == ["a/drums.flac", "a/hits/mid.wav", "a/vocals.flac"], f"only missing or resized files should be queued, got {queued}"
+
+
+def test_a_direct_upload_takes_the_file_off_the_queue(storage, monkeypatch):
+    sent = []
+    monkeypatch.setattr(storage, "_s3", raising=False, value=type("S", (), {
+        "upload_file": lambda _, f, b, k, ExtraArgs: sent.append(k),
+        "put_object": lambda _, Bucket, Key, Body, ContentType: sent.append(Key)})())
+    a, meta = storage.DATA / "a" / "original.opus", storage.DATA / "a" / "meta.json"
+    for f in (a, meta):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+        storage.put_later(f)
+    storage.put(a)
+    assert sent == ["tracks/a/original.opus"] and list(storage._pending) == [meta], \
+        "the file just sent shouldn't be uploaded again; other queued files stay"

@@ -47,8 +47,13 @@ def _size(path: Path) -> int | None:
 
 def put(path: Path) -> None:
     if ON:
-        _s3.upload_file(str(path), BUCKET, key(path),
-                        ExtraArgs={"ContentType": mimetypes.guess_type(path.name)[0] or "application/octet-stream"})
+        with _pending_cv:
+            _pending.pop(path, None)  # this upload covers a queued one; a later write queues it again
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if path.suffix == ".json":  # read once: it's replaced often, so a size taken before reading can go stale
+            _s3.put_object(Bucket=BUCKET, Key=key(path), Body=path.read_bytes(), ContentType=ctype)
+        else:
+            _s3.upload_file(str(path), BUCKET, key(path), ExtraArgs={"ContentType": ctype})
 
 
 def sync(path: Path) -> bool:
@@ -113,7 +118,7 @@ def _uploader() -> None:
                 if path.exists():
                     (sync if check else put)(path)
         except Exception as e:  # tried again shortly; the next write would send it anyway
-            print(f"R2 upload of {key(path)} failed: {type(e).__name__}", flush=True)
+            print(f"R2 upload of {key(path)} failed: {type(e).__name__}: {e}", flush=True)
             time.sleep(5)
             put_later(path, check)
         finally:
