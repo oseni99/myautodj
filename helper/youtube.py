@@ -3,6 +3,7 @@
 Downloads the best audio stream only (usually Opus ~135-160 kbps or M4A),
 kept in its original format: no video, no MP3 re-encode.
 """
+import os
 import re
 import shutil
 import tempfile
@@ -93,6 +94,8 @@ def download(video_id: str, library: Path, progress) -> Path:
     with tempfile.TemporaryDirectory() as tmp:
         opts = {**_BASE,
                 "format": "bestaudio/best",
+                # In the cloud, downloads go out through the home network; YouTube blocks cloud addresses.
+                **({"proxy": os.environ["YTDLP_PROXY"]} if os.environ.get("YTDLP_PROXY") else {}),
                 "outtmpl": str(Path(tmp) / "%(id)s.%(ext)s"),
                 "progress_hooks": [hook],
                 "postprocessors": [

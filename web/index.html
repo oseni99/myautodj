@@ -212,7 +212,10 @@ const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([.
 document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); incoming = []; saveIncoming(); savePicks(); refresh(); };
 setInterval(refresh, 2000);
 refresh();
-fetch(API + "/api/library").then(r => r.json()).then(l => document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~"));
+fetch(API + "/api/library").then(r => r.json()).then(l => {
+  document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~");
+  document.getElementById("libOpen").hidden = !!l.cloud;
+});
 document.getElementById("libOpen").onclick = () => fetch(API + "/api/library/open", { method: "POST" });
 
 // ---------- player ----------

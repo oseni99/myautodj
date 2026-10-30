@@ -53,3 +53,15 @@ def test_r2_on_redirects_to_the_track_key(server, monkeypatch):
     r = get(TestClient(server.app), "abc/drums.flac")
     assert (r.status_code, r.headers["location"]) == (302, "https://r2.test/tracks/abc/drums.flac"), \
         "a valid song path should redirect to its tracks/ key"
+
+
+def test_key_is_required_when_set(server, monkeypatch):
+    monkeypatch.setattr(server, "KEY", "k3y")
+    c = TestClient(server.app)
+    assert c.get("/api/library").status_code == 401, "no key: refused"
+    assert c.get("/api/library", headers={"X-Mydj-Key": "wrong"}).status_code == 401, "wrong key: refused"
+    assert c.get("/api/library", headers={"X-Mydj-Key": "k3y"}).status_code == 200, "header key: allowed"
+    r = c.get("/?key=k3y", follow_redirects=False)
+    assert r.status_code == 303 and "httponly" in r.headers["set-cookie"].lower() and "secure" in r.headers["set-cookie"].lower(), \
+        "the key link sets a secure, HttpOnly cookie"
+    assert TestClient(server.app, cookies={"mydj_key": "k3y"}).get("/api/library").status_code == 200, "cookie key: allowed"

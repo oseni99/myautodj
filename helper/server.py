@@ -6,11 +6,13 @@ import os
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import hashlib
+import hmac
 import io
 import json
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -19,7 +21,7 @@ from pathlib import Path
 import modal
 import soundfile as sf
 from fastapi import FastAPI, UploadFile, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
@@ -38,8 +40,28 @@ DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
+# Set only in the Modal image (cloud/web.py): the bucket is the library, and there's no music folder.
+CLOUD = os.environ.get("MYDJ_CLOUD") == "1"
+KEY = os.environ.get("MYDJ_KEY", "")  # when set, every request must carry it
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def _key_check(request, call_next):
+    """Refuse requests without the key: the X-Mydj-Key header (added by Cloudflare later) or the
+    cookie set when the page is first opened as /?key=..."""
+    if not KEY:
+        return await call_next(request)
+    given = request.query_params.get("key")
+    if given and hmac.compare_digest(given.encode(), KEY.encode()):
+        response = RedirectResponse("/", 303)  # takes the key out of the address bar
+        response.set_cookie("mydj_key", KEY, max_age=365 * 86400, httponly=True, secure=True, samesite="lax")
+        return response
+    given = request.headers.get("x-mydj-key") or request.cookies.get("mydj_key") or ""
+    if not hmac.compare_digest(given.encode(), KEY.encode()):
+        return PlainTextResponse("Not allowed", 401)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -213,17 +235,16 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
 # Your songs live as normal files in this folder. Anything added to it is
 # picked up and processed; anything removed disappears from the page.
 LIBRARY = Path(os.environ.get("MYDJ_LIBRARY", Path.home() / "Music" / "mydj")).expanduser()
-LIBRARY.mkdir(parents=True, exist_ok=True)
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".webm", ".aif", ".aiff"}
 _seen: dict[str, tuple] = {}  # library path -> (size, mtime) already imported
 _lib_lock = threading.Lock()  # the watcher and downloads both import files
 
 
-def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
+def _import(body: bytes, filename: str, library_path: Path | None, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before."""
     tid = hashlib.sha1(body).hexdigest()[:12]
     if _meta_path(tid).exists():
-        _update(tid, library_path=str(library_path), missing=False, **extra)
+        _update(tid, **({"library_path": str(library_path)} if library_path else {}), missing=False, **extra)
         meta = _read_meta(tid)
         if meta["status"] == "error":
             _advance(tid, "queued")
@@ -234,7 +255,7 @@ def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
     (folder / name).write_bytes(body)
     storage.put_later(folder / name)
     meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
-            "status": "queued", "library_path": str(library_path), **extra}
+            "status": "queued", **({"library_path": str(library_path)} if library_path else {}), **extra}
     _write_meta(tid, meta)
     _advance(tid, "queued")
     return _read_meta(tid)
@@ -282,9 +303,11 @@ def _library_watcher() -> None:
         time.sleep(5)
 
 
-_adopt_existing()
 stretch.prune(DATA)
-threading.Thread(target=_library_watcher, daemon=True).start()
+if not CLOUD:
+    LIBRARY.mkdir(parents=True, exist_ok=True)
+    _adopt_existing()
+    threading.Thread(target=_library_watcher, daemon=True).start()
 
 
 @app.delete("/api/tracks/{tid}")
@@ -342,16 +365,19 @@ def _download(vid: str) -> None:
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
-        path = youtube.download(vid, LIBRARY, lambda f: state.update(status="downloading", progress=round(f, 3)))
-        state.update(status="saving", progress=1.0)
-        # Label uploads are titled without the artist; the saved file name has it.
-        genre_lookup = found.result() or genre.find(str(path), path.name)
-        with _lib_lock:
-            st = path.stat()
-            _seen[str(path)] = (st.st_size, st.st_mtime)
-            meta = _import(path.read_bytes(), path.name, path, youtube_id=vid, genre_lookup=genre_lookup,
-                           source_url=f"https://www.youtube.com/watch?v={vid}")
-        state.update(status="done", track_id=meta["id"], file=path.name)
+        with tempfile.TemporaryDirectory() as tmp:  # used in the cloud, where the song goes straight to the bucket
+            path = youtube.download(vid, Path(tmp) if CLOUD else LIBRARY,
+                                    lambda f: state.update(status="downloading", progress=round(f, 3)))
+            state.update(status="saving", progress=1.0)
+            # Label uploads are titled without the artist; the saved file name has it.
+            genre_lookup = found.result() or genre.find(str(path), path.name)
+            with _lib_lock:
+                if not CLOUD:
+                    st = path.stat()
+                    _seen[str(path)] = (st.st_size, st.st_mtime)
+                meta = _import(path.read_bytes(), path.name, None if CLOUD else path, youtube_id=vid,
+                               genre_lookup=genre_lookup, source_url=f"https://www.youtube.com/watch?v={vid}")
+            state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
         state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
 
@@ -408,14 +434,15 @@ def stem_order(req: StemOrder):
 
 @app.get("/api/library")
 def library_info():
-    return {"path": str(LIBRARY)}
+    return {"path": f"R2 bucket {storage.BUCKET}", "cloud": True} if CLOUD else {"path": str(LIBRARY)}
 
 
-@app.post("/api/library/open")
-def open_library():
-    """Show the library folder in Finder."""
-    subprocess.run(["open", str(LIBRARY)], check=False)
-    return {"ok": True}
+if not CLOUD:
+    @app.post("/api/library/open")
+    def open_library():
+        """Show the library folder in Finder."""
+        subprocess.run(["open", str(LIBRARY)], check=False)
+        return {"ok": True}
 
 
 class GenreRequest(BaseModel):
