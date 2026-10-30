@@ -3,9 +3,15 @@
     helper/.venv/bin/modal deploy cloud/web.py
 
 It runs server.py with the R2 bucket as the library, and the heavy work goes to mydj-worker.
-YouTube downloads go out through the home network over Tailscale, as cloud/phase0.py proved. With MYDJ_KEY
-in the Modal secret "mydj-web", everyone signs in with a name and password (it signs their cookie), and
-signing up needs MYDJ_INVITE from the same secret.
+YouTube downloads go out through the home network over Tailscale, as cloud/phase0.py proved.
+
+With MYDJ_KEY in the Modal secret "mydj-web", everyone signs in with a name and password (it signs
+their cookie), and signing up needs the invite word MYDJ_INVITE from the same secret. To change the
+invite word (accounts and sign-ins are unaffected), set both and redeploy:
+
+    helper/.venv/bin/modal secret create mydj-web MYDJ_KEY="$(grep '^MYDJ_KEY=' cloud/web.env | cut -d= -f2-)" MYDJ_INVITE=<new word> --force
+    helper/.venv/bin/modal deploy cloud/web.py
+
 Deploy only when nothing is importing: the old and new containers overlap briefly, and both
 would pick up the unfinished songs.
 """
