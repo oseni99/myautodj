@@ -16,3 +16,7 @@ test-audio/
 # Helper log (start.sh)
 helper/helper.log
 cloud/*cookies*.txt
+
+# Keys and passwords (R2 and others); never commit
+*.env
+.env
