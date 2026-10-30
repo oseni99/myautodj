@@ -8,9 +8,10 @@ YouTube downloads go out through the home network over Tailscale, as cloud/phase
 With MYDJ_KEY in the Modal secret "mydj-web", everyone signs in with a name and password (it signs
 their cookie), and signing up needs the invite word MYDJ_INVITE from the same secret. Both live in
 the gitignored cloud/web.env. To change the invite word (accounts and sign-ins are unaffected), edit
-web.env, copy it into the secret, and redeploy so the app reads it:
+web.env, copy it into the secret, and redeploy so the app reads it. The brackets keep web.env's values
+out of your terminal afterwards (with MYDJ_KEY set there, the tests would run with sign-in on):
 
-    set -a && . cloud/web.env && set +a && helper/.venv/bin/modal secret create mydj-web MYDJ_KEY="$MYDJ_KEY" MYDJ_INVITE="$MYDJ_INVITE" --force
+    (set -a; . cloud/web.env; set +a; helper/.venv/bin/modal secret create mydj-web MYDJ_KEY="$MYDJ_KEY" MYDJ_INVITE="$MYDJ_INVITE" --force)
     helper/.venv/bin/modal deploy cloud/web.py
 
 Deploy only when nothing is importing: the old and new containers overlap briefly, and both
