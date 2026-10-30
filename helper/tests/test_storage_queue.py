@@ -1,0 +1,75 @@
+import importlib
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+
+class FakeS3:
+    def __init__(self, objects):
+        self.objects, self.deleted = dict(objects), []
+
+    def get_paginator(self, _):
+        return self
+
+    def paginate(self, Bucket, Prefix):
+        yield {"Contents": [{"Key": k, "Size": v} for k, v in self.objects.items() if k.startswith(Prefix)]}
+
+    def delete_objects(self, Bucket, Delete):
+        for o in Delete["Objects"]:
+            self.deleted.append(o["Key"])
+            self.objects.pop(o["Key"], None)
+
+
+@pytest.fixture
+def storage(tmp_path, monkeypatch):
+    os.environ["R2_BUCKET"] = ""  # imported with R2 off, so no real bucket and no uploader thread
+    os.environ.setdefault("MYDJ_DATA", str(tmp_path / "unused"))
+    s = importlib.import_module("storage")
+    monkeypatch.setattr(s, "ON", True)
+    monkeypatch.setattr(s, "DATA", tmp_path)
+    monkeypatch.setattr(s, "BUCKET", "test")
+    monkeypatch.setattr(s, "_pending", {})
+    return s
+
+
+def song_files(root, tid):
+    files = [root / tid / n for n in ("meta.json", "original.opus", "drums.flac", "vocals.flac", "hits/mid.wav")]
+    for f in files:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+    return files
+
+
+def test_deleted_song_has_nothing_left_to_upload(storage, monkeypatch):
+    s3 = FakeS3({"tracks/a/meta.json": 10, "renders/a/stretched/k/drums.flac": 5, "tracks/b/meta.json": 10})
+    monkeypatch.setattr(storage, "_s3", raising=False, value=s3)
+    for f in song_files(storage.DATA, "a") + song_files(storage.DATA, "b"):
+        storage.put_later(f)
+    storage.delete("a")
+    left = [p for p in storage._pending if storage.DATA / "a" in p.parents]
+    assert not left, f"a deleted song's files are still queued and would be re-uploaded: {left}"
+    assert len(storage._pending) == 5, "another song's queued files must not be dropped"
+    assert sorted(s3.deleted) == ["renders/a/stretched/k/drums.flac", "tracks/a/meta.json"], "both of the song's prefixes are emptied"
+
+
+def test_always_upload_wins_over_only_if_different(storage):
+    f = storage.DATA / "a" / "drums.flac"
+    for first, second, expected in ((False, True, False), (True, False, False), (True, True, True)):
+        storage._pending.clear()
+        storage.put_later(f, check=first)
+        storage.put_later(f, check=second)
+        assert storage._pending[f] is expected, f"queued check={first} then check={second} should keep check={expected}"
+
+
+def test_sync_missing_queues_only_files_the_bucket_lacks(storage, monkeypatch):
+    a = song_files(storage.DATA, "a")
+    monkeypatch.setattr(storage, "_s3", raising=False, value=FakeS3({"tracks/a/meta.json": 10, "tracks/a/original.opus": 10,
+                                                "tracks/a/drums.flac": 3}))
+    monkeypatch.setattr(storage.threading, "Thread", lambda target, daemon: type("T", (), {"start": staticmethod(target)}))
+    storage.sync_missing(a + [storage.DATA / "a" / "bass.flac"])  # bass.flac isn't on disk
+    queued = sorted(p.relative_to(storage.DATA).as_posix() for p in storage._pending)
+    assert queued == ["a/drums.flac", "a/hits/mid.wav", "a/vocals.flac"], f"only missing or resized files should be queued, got {queued}"

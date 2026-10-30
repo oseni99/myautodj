@@ -226,9 +226,10 @@ for _take, _stage in ((jobs.get, _analyse), (_next_planned, _split), (_finishing
     threading.Thread(target=_worker, args=(_take, _stage), daemon=True).start()
 storage.pull_metas()
 # A queued upload is lost if the helper stops first, so check every song's files against the bucket.
-for _p in DATA.glob("*/meta.json"):
-    for _f in [_p.parent / json.loads(_p.read_text())["file"], *(_p.parent / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")), *_p.parent.glob("hits/*.wav")]:
-        storage.put_later(_f, check=True)
+storage.sync_missing([_f for _p in DATA.glob("*/meta.json")
+                      for _f in [_p.parent / json.loads(_p.read_text())["file"],
+                                 *(_p.parent / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")),
+                                 *_p.parent.glob("hits/*.wav")]])
 # Pick up anything left unfinished when the helper last stopped, at the stage it reached.
 for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
     _m = json.loads(_p.read_text())

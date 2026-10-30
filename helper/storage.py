@@ -153,3 +153,17 @@ def pull_metas() -> None:
                 os.utime(ensure(path), (t, t))
             elif path.stat().st_mtime > t + 1:  # written after its last upload (helper stopped first)
                 put_later(path)
+
+
+def sync_missing(paths: list[Path]) -> None:
+    """In the background, queue each file the bucket lacks or holds at another size, using
+    one listing of the bucket instead of a request per file."""
+    def run():
+        sizes = {o["Key"]: o["Size"] for prefix in ("tracks/", "renders/")
+                 for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+                 for o in page.get("Contents", [])}
+        for path in paths:
+            if path.exists() and sizes.get(key(path)) != path.stat().st_size:
+                put_later(path)
+    if ON:
+        threading.Thread(target=run, daemon=True).start()
