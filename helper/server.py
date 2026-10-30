@@ -16,9 +16,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
-import numpy as np
 import soundfile as sf
-import torch
 from fastapi import FastAPI, UploadFile, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +27,7 @@ import analysis
 import applemusic
 import genre
 import spotify
+import stages
 import storage
 import stretch
 import youtube
@@ -38,9 +37,6 @@ DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
-# Only split what a 4-minute set can use (plus room for the exit blend).
-STEM_WINDOW = 270.0
-DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
 app = FastAPI()
 
@@ -52,7 +48,6 @@ async def _fresh_page(request, call_next):
     if request.url.path == "/" or request.url.path.startswith("/web/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
-_model = None
 
 
 def _meta_path(tid: str) -> Path:
@@ -78,47 +73,6 @@ def _update(tid: str, **fields) -> None:
         meta = _read_meta(tid)
         meta.update(fields)
         _write_meta(tid, meta)
-
-
-def _decode(path: Path, seconds: float | None = None) -> np.ndarray:
-    """Decode any format to float32 stereo at 44.1 kHz via ffmpeg -> (2, n)."""
-    cmd = ["ffmpeg", "-v", "error", "-i", str(path)]
-    if seconds:
-        cmd += ["-t", str(seconds)]
-    cmd += ["-f", "f32le", "-ac", "2", "-ar", str(SR), "-"]
-    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
-    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).T.copy()
-
-
-def _get_model():
-    global _model
-    if _model is None:
-        from demucs import pretrained
-        _model = pretrained.get_model("htdemucs")
-        _model.eval()
-    return _model
-
-
-def _separate(tid: str, src: Path) -> dict:
-    from demucs.apply import apply_model
-    wav = torch.from_numpy(_decode(src, STEM_WINDOW))
-    ref = wav.mean(0)
-    mean, std = ref.mean(), ref.std() + 1e-8
-    t0 = time.time()
-    with torch.no_grad():
-        out = apply_model(_get_model(), ((wav - mean) / std)[None], device=DEVICE,
-                          split=True, overlap=0.1, progress=False)[0]
-    took = time.time() - t0
-    out = out * std + mean
-    stems = {}
-    for name, audio in zip(_get_model().sources, out):
-        f = DATA / tid / f"{name}.flac"
-        sf.write(f, audio.numpy().T, SR, subtype="PCM_16")
-        stems[name] = f"/data/{tid}/{name}.flac"
-    seconds = wav.shape[1] / SR
-    return {"stems": stems, "stem_seconds": round(seconds, 1),
-            "stem_time": round(took, 1),
-            "stem_speed": f"{took / (seconds / 60):.1f}s per minute of audio"}
 
 
 # Genre lookups run online in the background, alongside downloads and stem splitting.
@@ -189,7 +143,7 @@ def _split(tid: str) -> None:
     have = all(storage.ensure(f).exists() for f in stems) and "stems" in meta
     if not have:
         _update(tid, status="splitting stems")
-        _update(tid, **_separate(tid, DATA / tid / meta["file"]))
+        _update(tid, **stages.separate(tid, DATA / tid / meta["file"]))
     for f in stems:
         storage.put_later(f, check=have)
     _advance(tid, "finishing")
@@ -197,19 +151,9 @@ def _split(tid: str) -> None:
 
 def _finish(tid: str) -> None:
     meta = _read_meta(tid)
-    src, result = storage.ensure(DATA / tid / meta["file"]), meta["analysis"]
-    drums, _ = sf.read(storage.ensure(DATA / tid / "drums.flac"), dtype="float32")
-    analysis.refine_grid(result, drums.mean(axis=1))
-    result["hits"] = analysis.extract_hits(drums, DATA / tid, f"/data/{tid}")
-    for kind in result["hits"]:
-        storage.put(DATA / tid / "hits" / f"{kind}.wav")
-    bass, _ = sf.read(storage.ensure(DATA / tid / "bass.flac"), dtype="float32")
     if tid in _found:
         _update(tid, genre_lookup=_found.pop(tid).result())
-    analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1), _read_meta(tid).get("genre_lookup"))
-    vocals, _ = sf.read(storage.ensure(DATA / tid / "vocals.flac"), dtype="float32")
-    analysis.add_vocal_activity(result, vocals.mean(axis=1))
-    result["exit"] = analysis.suggest_exit(result)
+    result = stages.finish(tid, meta["file"], meta["analysis"], _read_meta(tid).get("genre_lookup"))
     _advance(tid, "ready", analysis=result)
 
 
