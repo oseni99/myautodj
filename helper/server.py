@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 import analysis
 import genre
+import spotify
 import stretch
 import youtube
 
@@ -368,9 +369,16 @@ def _download(vid: str) -> None:
 
 
 @app.get("/api/youtube/search")
-def youtube_search(q: str):
+def youtube_search(q: str, response: Response):
     have = {json.loads(p.read_text()).get("youtube_id") for p in DATA.glob("*/meta.json")}
-    results = youtube.search(q)
+    if spotify.playlist_id(q):
+        try:
+            results, note = spotify.import_playlist(q)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        response.headers["X-Import-Note"] = json.dumps(note)  # ASCII-escaped, so header-safe
+    else:
+        results = youtube.search(q)
     for r in results:
         r["in_library"] = r["id"] in have
     return results

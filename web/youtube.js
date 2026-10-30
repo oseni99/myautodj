@@ -2,7 +2,7 @@
 // songs folder, where the helper picks it up like any other file.
 (() => {
   const $ = id => document.getElementById(id);
-  let results = [], state = {}, fromLink = false;
+  let results = [], state = {}, fromLink = false, note = "";
 
   $("ytForm").onsubmit = async e => {
     e.preventDefault();
@@ -10,7 +10,12 @@
     if (!q) return;
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
-      results = await (await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`)).json();
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) { $("ytResults").innerHTML = `<p class=err>${esc((await res.json()).detail ?? "Search failed.")}</p>`; return; }
+      results = await res.json();
+      const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
+      note = n ? `Spotify playlist '${n.playlist}': ${n.matched} of ${n.found} songs matched on YouTube; ${n.skipped} skipped.`
+        + (n.capped ? " Spotify shows only the first 100 songs." : "") : "";
       fromLink = q.startsWith("http");
       render();
     } catch {
@@ -29,10 +34,11 @@
   }
 
   function render() {
-    if (!results.length) { $("ytResults").innerHTML = "<p class=muted>No results.</p>"; return; }
+    const head = note ? `<p class=muted>${esc(note)}</p>` : "";
+    if (!results.length) { $("ytResults").innerHTML = head + "<p class=muted>No results.</p>"; return; }
     const addable = results.filter(r => !r.in_library && (!state[r.id] || state[r.id].status === "error"));
     const addAll = fromLink ? `<p><button id="ytAddAll">Add all ${results.length} to the mix</button></p>` : "";
-    $("ytResults").innerHTML = addAll + "<table>" + results.map(r => {
+    $("ytResults").innerHTML = head + addAll + "<table>" + results.map(r => {
       const good = r.labels.some(l => l.startsWith("official audio"));
       const warn = r.labels.filter(l => !l.startsWith("official audio"));
       const s = state[r.id];
