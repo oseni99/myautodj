@@ -265,9 +265,11 @@
       const B = startDeck(Bs, clipB, tExit, Bs.entry, 0);
       // k(n): n sixteenths of the way through the blend (n bars when it's 16 bars long).
       const k = n => tExit + n * s.blendBars / 16 * 240 / s.meet;
-      // Clashing keys: the two melodies never play together. A's is gone before B's comes in.
+      // Clashing keys: the two melodies never play together. A's singer is gone by bar 8,
+      // and on that downbeat A's melody hands straight over to B's melody and singer,
+      // along with the kick and bass.
       const clash = planOrder.keyCost(s.t.analysis.camelot, Bs.t.analysis.camelot) >= 0.6;
-      const [vOut0, vOut1] = vocalPause(A, k(4), k(10)); // A's singer leaves at the end of a line
+      const [vOut0, vOut1] = vocalPause(A, k(4), k(clash ? 8 : 10)); // A's singer leaves at the end of a line
       if ($("transition").value === "dj") {
         // The DJ blend never plays two kicks or two basslines, but the rest of the
         // drums overlap so one groove hands over to the other instead of switching.
@@ -284,9 +286,9 @@
         fade(B, "drums", k(8), k(8.25), 1);
         fade(B, "bass", k(8), k(8.25), 1);
         fade(A, "drums", k(8.25), k(12), 0);  // A's hats carry on and fade under B's groove
-        fade(B, "other", clash ? k(8.25) : k(8), k(10), 1);
-        fade(A, "other", clash ? k(6) : k(8), clash ? k(8.25) : k(12), 0);
-        fade(B, "vocals", k(12), k(12.5), 1);
+        fade(B, "other", k(8), clash ? k(8.25) : k(10), 1);
+        fade(A, "other", clash ? k(7.75) : k(8), clash ? k(8) : k(12), 0);
+        fade(B, "vocals", k(clash ? 8 : 12), k(clash ? 8.25 : 12.5), 1);
         A.srcs.forEach(src => src.stop(k(16) + 0.1));
         return { A, B, style: "blend", dj: true, clash, tRide, tExit, tIn: tExit, tSwap: k(8), end: k(16) };
       }
@@ -298,9 +300,9 @@
       fade(A, "bass", k(8), k(8.25), 0);
       fade(B, "drums", k(8), k(8.25), 1);
       fade(B, "bass", k(8), k(8.25), 1);
-      fade(B, "other", clash ? k(8.25) : k(8), k(10), 1);
-      fade(A, "other", clash ? k(6) : k(8), clash ? k(8.25) : k(12), 0); // A's melody fades over B's beat
-      fade(B, "vocals", k(12), k(12.5), 1); // B's singer only once A's is long gone
+      fade(B, "other", k(8), clash ? k(8.25) : k(10), 1);
+      fade(A, "other", clash ? k(7.75) : k(8), clash ? k(8) : k(12), 0); // A's melody fades over B's beat
+      fade(B, "vocals", k(clash ? 8 : 12), k(clash ? 8.25 : 12.5), 1); // B's singer only once A's is long gone
       A.srcs.forEach(src => src.stop(k(16) + 0.1));
       return { A, B, style: "blend", clash, tRide, tExit, tIn: tExit, tSwap: k(8), end: k(16) };
     }
@@ -365,11 +367,11 @@
     const n = Math.floor(bar1 * 16 / bars); // stage on the 16-bar scale
     const what = m.dj ? (n < 4 ? `${B}'s hats and percussion creeping in under ${A}'s groove.`
       : n < 8 ? `${m.clash ? `${B}'s melody waits (the keys clash)` : `${B}'s melody in`}, ${A}'s vocals leaving at the end of a line. Bass swap at bar ${bars / 2 + 1}.`
-      : n < 12 ? `Bass swapped: ${B}'s kick and bass have taken over. ${A}'s hats and melody fading.`
+      : n < 12 ? (m.clash ? `Swapped on the downbeat: ${B}'s kick, bass, melody and vocals have taken over. ${A}'s hats fading.` : `Bass swapped: ${B}'s kick and bass have taken over. ${A}'s hats and melody fading.`)
       : `${B}'s vocals in.`)
       : n < 4 ? (m.clash ? `${B}'s melody waits until ${A}'s is gone (the keys clash).` : `${B}'s melody creeping in over ${A}'s beat.`)
       : n < 8 ? `Vocal handoff: ${A}'s vocals fading out. Groove swap at bar ${bars / 2 + 1}.`
-      : n < 12 ? `Groove swapped: ${B}'s drums and bass have taken over. ${A}'s melody fading.`
+      : n < 12 ? (m.clash ? `Swapped on the downbeat: ${B} has taken over.` : `Groove swapped: ${B}'s drums and bass have taken over. ${A}'s melody fading.`)
       : `${B}'s vocals in.`;
     return `Bar ${bar1 + 1} of ${bars}. ${what}`;
   }
