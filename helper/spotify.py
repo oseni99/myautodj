@@ -5,7 +5,6 @@ No sign-in or developer app: the playlist's embed page carries the song list.
 import json
 import re
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 
 import youtube
 
@@ -38,27 +37,6 @@ def playlist(pid: str) -> tuple[str, list[dict]]:
         for t in tracks]
 
 
-def _match(song: dict) -> dict | None:
-    artist = song["artists"].split(",")[0].strip()
-    try:
-        # "audio" brings the label's own upload ("Provided to YouTube by") above lyric videos and reuploads
-        results = youtube.search(f"{artist} {song['title']} audio", limit=5)
-    except Exception:  # one failed search skips that song, not the whole playlist
-        return None
-    if not results:
-        return None
-    for r in results:
-        if r["duration"] and abs(r["duration"] - song["duration"]) <= 15:
-            return r
-    return {**results[0], "labels": results[0]["labels"] + ["length differs from Spotify"]}
-
-
 def import_playlist(q: str) -> tuple[list[dict], dict]:
-    """YouTube matches in playlist order (unmatched songs left out), plus a summary for the page."""
     name, songs = playlist(playlist_id(q))
-    with ThreadPoolExecutor(8) as pool:
-        matches = list(pool.map(_match, songs))
-    found = list({m["id"]: m for m in matches if m}.values())  # a video once, at its first place
-    return found, {"playlist": name, "found": len(songs), "matched": len(found),
-                   "skipped": len(songs) - len(found), "capped": len(songs) >= CAP}
-
+    return youtube.match_playlist("Spotify", name, songs, len(songs) >= CAP)

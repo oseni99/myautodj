@@ -14,8 +14,8 @@
       if (!res.ok) { $("ytResults").innerHTML = `<p class=err>${esc((await res.json()).detail ?? "Search failed.")}</p>`; return; }
       results = await res.json();
       const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
-      note = n ? `Spotify playlist '${n.playlist}': ${n.matched} of ${n.found} songs matched on YouTube; ${n.skipped} skipped.`
-        + (n.capped ? " Spotify shows only the first 100 songs." : "") : "";
+      note = n ? `${n.source} playlist '${n.playlist}': ${n.matched} of ${n.found} songs matched on YouTube; ${n.skipped} skipped.`
+        + (n.capped ? ` ${n.source} shows only the first ${n.found} songs.` : "") : "";
       fromLink = q.startsWith("http");
       render();
     } catch {

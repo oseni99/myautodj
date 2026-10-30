@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import analysis
+import applemusic
 import genre
 import spotify
 import stretch
@@ -371,9 +372,10 @@ def _download(vid: str) -> None:
 @app.get("/api/youtube/search")
 def youtube_search(q: str, response: Response):
     have = {json.loads(p.read_text()).get("youtube_id") for p in DATA.glob("*/meta.json")}
-    if spotify.playlist_id(q):
+    service = next((m for m in (spotify, applemusic) if m.playlist_id(q)), None)
+    if service:
         try:
-            results, note = spotify.import_playlist(q)
+            results, note = service.import_playlist(q)
         except ValueError as e:
             raise HTTPException(400, str(e))
         response.headers["X-Import-Note"] = json.dumps(note)  # ASCII-escaped, so header-safe
