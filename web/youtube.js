@@ -31,7 +31,7 @@
   function render() {
     if (!results.length) { $("ytResults").innerHTML = "<p class=muted>No results.</p>"; return; }
     const addable = results.filter(r => !r.in_library && (!state[r.id] || state[r.id].status === "error"));
-    const addAll = fromLink && addable.length ? `<p><button id="ytAddAll">Add all (${addable.length})</button></p>` : "";
+    const addAll = fromLink ? `<p><button id="ytAddAll">Add all ${results.length} to the mix</button></p>` : "";
     $("ytResults").innerHTML = addAll + "<table>" + results.map(r => {
       const good = r.labels.some(l => l.startsWith("official audio"));
       const warn = r.labels.filter(l => !l.startsWith("official audio"));
@@ -46,7 +46,10 @@
         </td></tr>`;
     }).join("") + "</table>";
     for (const b of $("ytResults").querySelectorAll("button[data-add]")) b.onclick = () => add(b.dataset.add);
-    if (addAll) $("ytAddAll").onclick = () => addable.forEach(r => add(r.id));
+    if (addAll) $("ytAddAll").onclick = () => {
+      window.addIncoming(results.map(r => ({ id: r.id, title: r.title })));
+      addable.forEach(r => add(r.id));
+    };
   }
 
   async function add(id) {

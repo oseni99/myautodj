@@ -66,6 +66,7 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
   </table>
   <h3>Planned order</h3>
   <ol id="setlist"></ol>
+  <div id="preparing" hidden></div>
 </div>
 
 <h2>Find songs on YouTube</h2>
@@ -122,6 +123,13 @@ async function upload(files) {
 
 async function refresh() {
   tracks = await (await fetch(API + "/api/tracks")).json();
+  // Tick before inMix first sees the track, or it would start unticked.
+  const joined = tracks.filter(t => t.status === "ready" && incoming.some(i => i.id === t.youtube_id));
+  if (joined.length) {
+    for (const t of joined) { seen.add(t.id); excluded.delete(t.id); }
+    incoming = incoming.filter(i => !joined.some(t => t.youtube_id === i.id));
+    savePicks(); saveIncoming();
+  }
   const rows = document.getElementById("rows");
   if (rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return; // don't close a genre menu mid-pick
   rows.innerHTML = "";
@@ -162,7 +170,33 @@ async function refresh() {
     rows.appendChild(tr);
   }
   window.showSetlist?.();
+  await showPreparing();
 }
+
+async function showPreparing() {
+  const box = document.getElementById("preparing");
+  box.hidden = !incoming.length;
+  if (!incoming.length) return;
+  const dl = Object.fromEntries((await (await fetch(API + "/api/youtube/downloads")).json()).map(s => [s.id, s]));
+  box.innerHTML = `<h3>Still preparing (${incoming.length})</h3><ul>` + incoming.map(i => {
+    const t = tracks.find(t => t.youtube_id === i.id), s = dl[i.id];
+    // The helper forgets downloads when it restarts; it ignores repeats still in flight.
+    if (!t && !s) fetch(API + "/api/youtube/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(i) });
+    const status = t ? t.status + (t.error ? ": " + t.error : "")
+      : !s ? "queued"
+      : s.status === "error" ? "error: " + s.error
+      : { finding: "finding audio", downloading: `downloading ${Math.round(s.progress * 100)}%`, done: "saving" }[s.status] ?? s.status;
+    return `<li class="${(t ?? s)?.status === "error" ? "err" : ""}">${esc(i.title)} · ${esc(status)}</li>`;
+  }).join("") + "</ul>";
+}
+// Playlist songs that join the mix by themselves once they're ready.
+let incoming = [];
+try { incoming = JSON.parse(localStorage.getItem("incoming") || "[]"); } catch {}
+const saveIncoming = () => { try { localStorage.setItem("incoming", JSON.stringify(incoming)); } catch {} };
+window.addIncoming = items => {
+  for (const i of items) if (!incoming.some(x => x.id === i.id)) incoming.push(i);
+  saveIncoming(); refresh();
+};
 // Songs left out of the mix: every song until you tick it. Your ticks are
 // remembered in this browser.
 let picked = new Set();
@@ -173,7 +207,7 @@ const inMix = t => {
   return !excluded.has(t.id);
 };
 const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
-document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); savePicks(); refresh(); };
+document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); incoming = []; saveIncoming(); savePicks(); refresh(); };
 setInterval(refresh, 2000);
 refresh();
 fetch(API + "/api/library").then(r => r.json()).then(l => document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~"));

@@ -280,7 +280,7 @@ def list_tracks():
 
 # ---------- YouTube ----------
 downloads: dict[str, dict] = {}  # video id -> progress shown on the page
-_downloader = ThreadPoolExecutor(2)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
+_downloader = ThreadPoolExecutor(4)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
 def _download(vid: str) -> None:
