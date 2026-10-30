@@ -221,7 +221,8 @@
   // Drums for a beat bridge into Bs. It takes the first 4 bars in a row of the
   // original drum stem that are each at least half as loud as the loudest of the next 16.
   // They play untouched at the song's own tempo, because stretched drums sounded rough.
-  // Returns { buf, beats: buffer times of its 17 beats, gain }, or null.
+  // Returns { buf, beats: buffer times of its 17 beats, gain, start: song time of its
+  // first beat, where the song then drops in }, or null.
   async function loadBridge(Bs, clip) {
     const a = Bs.t.analysis, d = clip.bufs.drums.getChannelData(0), sr = clip.bufs.drums.sampleRate;
     const rmsOf = (buf, x, y) => { // every 16th sample is plenty to compare loudness
@@ -241,7 +242,7 @@
       const res = await fetch(`/api/tracks/${Bs.t.id}/slice?stem=${stems}&start=${beats[0]}&end=${beats[16] + 0.5}`);
       const buf = await ctx.decodeAudioData(await res.arrayBuffer()), times = beats.map(p => p - beats[0]);
       const rms = rmsOf(buf.getChannelData(0), times[0], times[14]);
-      return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms) } : null; // the bridge's limiter catches the peaks
+      return rms > 1e-4 ? { buf, beats: times, gain: Math.min(8, 10 ** (-18 / 20) / rms), start: beats[0] } : null; // the bridge's limiter catches the peaks
     } catch { return null; }
   }
 
@@ -338,7 +339,8 @@
     tone.connect(thin).connect(out).connect(master);
     at(a(8), () => { send.disconnect(); out.disconnect(); });
     A.srcs.forEach(src => src.stop(a(1)));
-    const B = startDeck(Bs, clipB, tIn, Bs.entry, 1);
+    // After a bridge the song drops in on the bars its drums came from, past any drumless intro.
+    const B = startDeck(Bs, clipB, tIn, br ? drums.start : Bs.entry, 1);
     return { A, B, style: "reset", bridge, stopBridge: br?.stop, tRide: tExit - 4 * bar(s.t), tExit, tIn, end: Math.max(a(1), tIn) + 0.1 };
   }
 
