@@ -129,14 +129,18 @@ if ON:
     threading.Thread(target=_uploader, daemon=True).start()
 
 
-def delete(tid: str) -> None:
-    """Remove a song's files and renders from the bucket."""
+def delete(tid: str, original: Path) -> None:
+    """Remove a song's files and renders from the bucket. Its original moves to trash/<id>/ first,
+    so a deleted song can be put back (a bucket rule empties trash/ after 30 days)."""
     if not ON:
         return
     with _pending_cv:
         for p in [p for p in _pending if DATA / tid in p.parents]:
             del _pending[p]
     with _sending:
+        if original.exists():  # its queued upload was just dropped
+            sync(original)
+        _s3.copy_object(Bucket=BUCKET, Key=f"trash/{tid}/{original.name}", CopySource={"Bucket": BUCKET, "Key": key(original)})
         for prefix in (f"tracks/{tid}/", f"renders/{tid}/"):
             for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
                 if page.get("Contents"):

@@ -304,16 +304,18 @@ def delete_track(tid: str):
                 trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
             shutil.move(lp, trash)
             _seen.pop(lp, None)
+        storage.delete(tid, DATA / tid / meta["file"])  # first: it may need the cached original
         shutil.rmtree(DATA / tid)
-    storage.delete(tid)
     return {"deleted": tid}
 
 
 @app.post("/api/tracks")
 async def add_track(file: UploadFile):
-    """Songs dropped on the page are saved into the library folder."""
+    """Songs dropped on the page are saved into the library folder (in the cloud, the bucket)."""
     body = await file.read()
     name = Path(file.filename or "song.mp3").name
+    if CLOUD:
+        return _import(body, name, None)
     dest = LIBRARY / name
     if dest.exists() and dest.read_bytes() != body:
         dest = LIBRARY / f"{dest.stem} ({hashlib.sha1(body).hexdigest()[:6]}){dest.suffix}"

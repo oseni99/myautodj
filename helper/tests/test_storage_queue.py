@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
@@ -17,6 +18,20 @@ class FakeS3:
 
     def paginate(self, Bucket, Prefix):
         yield {"Contents": [{"Key": k, "Size": v} for k, v in self.objects.items() if k.startswith(Prefix)]}
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": self.objects[Key]}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[Key] = len(Body)
+
+    def upload_file(self, f, Bucket, Key, ExtraArgs):
+        self.objects[Key] = Path(f).stat().st_size
+
+    def copy_object(self, Bucket, Key, CopySource):
+        self.objects[Key] = self.objects[CopySource["Key"]]
 
     def delete_objects(self, Bucket, Delete):
         for o in Delete["Objects"]:
@@ -33,6 +48,7 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "DATA", tmp_path)
     monkeypatch.setattr(s, "BUCKET", "test")
     monkeypatch.setattr(s, "_pending", {})
+    monkeypatch.setattr(s, "ClientError", ClientError, raising=False)
     return s
 
 
@@ -49,11 +65,13 @@ def test_deleted_song_has_nothing_left_to_upload(storage, monkeypatch):
     monkeypatch.setattr(storage, "_s3", raising=False, value=s3)
     for f in song_files(storage.DATA, "a") + song_files(storage.DATA, "b"):
         storage.put_later(f)
-    storage.delete("a")
+    storage.delete("a", storage.DATA / "a" / "original.opus")
     left = [p for p in storage._pending if storage.DATA / "a" in p.parents]
     assert not left, f"a deleted song's files are still queued and would be re-uploaded: {left}"
     assert len(storage._pending) == 5, "another song's queued files must not be dropped"
-    assert sorted(s3.deleted) == ["renders/a/stretched/k/drums.flac", "tracks/a/meta.json"], "both of the song's prefixes are emptied"
+    assert sorted(s3.deleted) == ["renders/a/stretched/k/drums.flac", "tracks/a/meta.json", "tracks/a/original.opus"], \
+        "both of the song's prefixes are emptied"
+    assert s3.objects.get("trash/a/original.opus") == 10, "the original is kept in trash/, uploaded first if it was only queued"
 
 
 def test_always_upload_wins_over_only_if_different(storage):
