@@ -109,9 +109,9 @@ def download(video_id: str, folder: Path, progress) -> Path:
         if not files:
             raise RuntimeError("download produced no audio file")
         src = files[0]
-        dest = library / f"{_filename(info)}{src.suffix}"
+        dest = folder / f"{_filename(info)}{src.suffix}"
         if dest.exists():
-            dest = library / f"{dest.stem} [{video_id}]{src.suffix}"
+            dest = folder / f"{dest.stem} [{video_id}]{src.suffix}"
         shutil.move(str(src), dest)
         return dest
 

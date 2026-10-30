@@ -158,7 +158,7 @@ async function refresh() {
         return alert("This song is playing or lined up next in the mix. Stop the mix first.");
       if (!confirm(`Move "${t.title}" to the Trash?\n\nIts stems and analysis are deleted too (rebuilt if you add it again).`)) return;
       const r = await fetch(`/api/tracks/${t.id}`, { method: "DELETE" });
-      if (!r.ok) alert((await r.json()).detail ?? "Couldn't delete it.");
+      if (!r.ok && r.status !== 404) alert((await r.json()).detail ?? "Couldn't delete it.");  // 404: already gone
       refresh();
     };
     const gs = tr.querySelector("select.genre");
