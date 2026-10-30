@@ -1,0 +1,9 @@
+# Loaded by pytest before any test file: tests must never reach the real R2 bucket or this Mac's
+# library. storage reads these once, on first import (a test importing it early once overwrote the
+# bucket's users.json), and load_dotenv never overrides a variable already set.
+import os
+import tempfile
+
+os.environ["R2_BUCKET"] = ""
+os.environ["MYDJ_DATA"] = tempfile.mkdtemp(prefix="mydj-tests-")
+os.environ.pop("MYDJ_KEY", None)
