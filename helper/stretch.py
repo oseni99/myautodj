@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+import storage
+
 SR = 44100
 STEMS = ("drums", "bass", "other", "vocals")
 MAP_STEP = 0.25  # seconds of song between time-map key frames
@@ -52,14 +54,16 @@ def render(folder: Path, url_base: str, start: float, end: float, curve: list) -
     key = hashlib.sha1(json.dumps([round(start, 3), round(end, 3), curve]).encode()).hexdigest()[:10]
     out_dir = folder / "stretched" / key
     meta = out_dir / "map.json"
-    if not meta.exists():
+    if not storage.exists(meta):  # the bucket's copy, which its expiry rule may have removed
         out_dir.mkdir(parents=True, exist_ok=True)
         pos, out = _out_times(curve, start, end, MAP_STEP)
         with ThreadPoolExecutor(len(STEMS)) as pool:
-            list(pool.map(lambda s: _render_stem(folder / f"{s}.flac", out_dir / f"{s}.flac", start, end, pos, out), STEMS))
+            list(pool.map(lambda s: _render_stem(storage.ensure(folder / f"{s}.flac"), out_dir / f"{s}.flac", start, end, pos, out), STEMS))
+            list(pool.map(lambda s: storage.put(out_dir / f"{s}.flac"), STEMS))
         meta.write_text(json.dumps({"map": [[round(o, 4), round(p, 4)] for o, p in zip(out, pos)]}))
+        storage.put(meta)  # last, so a render in the bucket always has all its stems
     else:
-        meta.touch()  # marks it recently used, so older renders get pruned first
+        storage.ensure(meta).touch()  # marks it recently used, so older renders get pruned first
     prune(folder.parent)
     result = json.loads(meta.read_text())
     result["stems"] = {s: f"{url_base}/stretched/{key}/{s}.flac" for s in STEMS}

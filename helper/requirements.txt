@@ -7,6 +7,8 @@ soundfile
 fastapi
 uvicorn[standard]
 python-multipart
+boto3  # R2 bucket (S3 API)
+python-dotenv  # reads helper/r2.env
 beat-this @ git+https://github.com/CPJKU/beat_this.git
 yt-dlp[default]  # YouTube search/download; uses Node (already installed) as its JS runtime
 # Also needs the Rubber Band command-line tool: brew install rubberband

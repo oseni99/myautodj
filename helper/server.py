@@ -20,7 +20,7 @@ import numpy as np
 import soundfile as sf
 import torch
 from fastapi import FastAPI, UploadFile, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
@@ -29,11 +29,12 @@ import analysis
 import applemusic
 import genre
 import spotify
+import storage
 import stretch
 import youtube
 
 ROOT = Path(__file__).parent
-DATA = Path(os.environ.get("MYDJ_DATA", ROOT / "data")).expanduser()
+DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
@@ -66,6 +67,7 @@ def _write_meta(tid: str, meta: dict) -> None:
     tmp = _meta_path(tid).with_suffix(".tmp")  # replaced whole, so the page never reads half a file
     tmp.write_text(json.dumps(meta))
     tmp.replace(_meta_path(tid))
+    storage.put_later(_meta_path(tid))
 
 
 _meta_lock = threading.Lock()  # each stage's worker and the page's requests all update meta.json
@@ -157,6 +159,7 @@ def _look_up(tid: str, meta: dict) -> None:
 
 def _analyse(tid: str) -> None:
     meta = _read_meta(tid)
+    storage.ensure(DATA / tid / meta["file"])
     _look_up(tid, meta)
     _update(tid, status="analysing")
     t0 = time.time()
@@ -182,24 +185,29 @@ def _next_planned() -> str:
 
 def _split(tid: str) -> None:
     meta = _read_meta(tid)
-    have = all((DATA / tid / f"{s}.flac").exists() for s in ("drums", "bass", "other", "vocals"))
+    stems = [DATA / tid / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")]
+    have = all(storage.ensure(f).exists() for f in stems)
     if not (have and "stems" in meta):
         _update(tid, status="splitting stems")
         _update(tid, **_separate(tid, DATA / tid / meta["file"]))
+    for f in stems:
+        storage.sync(f)
     _advance(tid, "finishing")
 
 
 def _finish(tid: str) -> None:
     meta = _read_meta(tid)
-    src, result = DATA / tid / meta["file"], meta["analysis"]
-    drums, _ = sf.read(DATA / tid / "drums.flac", dtype="float32")
+    src, result = storage.ensure(DATA / tid / meta["file"]), meta["analysis"]
+    drums, _ = sf.read(storage.ensure(DATA / tid / "drums.flac"), dtype="float32")
     analysis.refine_grid(result, drums.mean(axis=1))
     result["hits"] = analysis.extract_hits(drums, DATA / tid, f"/data/{tid}")
-    bass, _ = sf.read(DATA / tid / "bass.flac", dtype="float32")
+    for kind in result["hits"]:
+        storage.put(DATA / tid / "hits" / f"{kind}.wav")
+    bass, _ = sf.read(storage.ensure(DATA / tid / "bass.flac"), dtype="float32")
     if tid in _found:
         _update(tid, genre_lookup=_found.pop(tid).result())
     analysis.add_set_features(result, str(src), drums.mean(axis=1), bass.mean(axis=1), _read_meta(tid).get("genre_lookup"))
-    vocals, _ = sf.read(DATA / tid / "vocals.flac", dtype="float32")
+    vocals, _ = sf.read(storage.ensure(DATA / tid / "vocals.flac"), dtype="float32")
     analysis.add_vocal_activity(result, vocals.mean(axis=1))
     result["exit"] = analysis.suggest_exit(result)
     _advance(tid, "ready", analysis=result)
@@ -216,6 +224,7 @@ def _worker(take, stage) -> None:
 
 for _take, _stage in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish)):
     threading.Thread(target=_worker, args=(_take, _stage), daemon=True).start()
+storage.pull_metas()
 # Pick up anything left unfinished when the helper last stopped, at the stage it reached.
 for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
     _m = json.loads(_p.read_text())
@@ -249,6 +258,7 @@ def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
     folder.mkdir(exist_ok=True)
     name = "original" + Path(filename).suffix.lower()
     (folder / name).write_bytes(body)
+    storage.put(folder / name)
     meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
             "status": "queued", "library_path": str(library_path), **extra}
     _write_meta(tid, meta)
@@ -285,7 +295,7 @@ def _adopt_existing() -> None:
             continue
         dest = LIBRARY / meta["title"]
         if not dest.exists():
-            dest.write_bytes((p.parent / meta["file"]).read_bytes())
+            dest.write_bytes(storage.ensure(p.parent / meta["file"]).read_bytes())
         _update(meta["id"], library_path=str(dest))
 
 
@@ -321,6 +331,7 @@ def delete_track(tid: str):
             shutil.move(lp, trash)
             _seen.pop(lp, None)
         shutil.rmtree(DATA / tid)
+    storage.delete(tid)
     return {"deleted": tid}
 
 
@@ -478,7 +489,7 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     the bass for hip-hop's 808), so the page doesn't decode whole 4.5-minute stems.
     `stem` is one name or several joined by commas."""
     stems = stem.split(",")
-    if any(s not in stretch.STEMS or not (DATA / tid / f"{s}.flac").exists() for s in stems) or not 0 <= start < end <= start + 30:
+    if any(s not in stretch.STEMS or not storage.ensure(DATA / tid / f"{s}.flac").exists() for s in stems) or not 0 <= start < end <= start + 30:
         raise HTTPException(404)
     reads = [sf.read(DATA / tid / f"{s}.flac", dtype="float32", start=int(start * SR), stop=int(end * SR)) for s in stems]
     audio, sr = sum(r[0] for r in reads), reads[0][1]
@@ -487,7 +498,20 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     return Response(buf.getvalue(), media_type="audio/wav")
 
 
-app.mount("/data", StaticFiles(directory=DATA), name="data")
+@app.get("/data/{path:path}")
+def data_file(path: str):
+    """A song's files: from the R2 bucket through a signed link, or from this Mac when R2 is off."""
+    parts = Path(path).parts
+    if len(parts) < 2 or any(p in ("", ".", "..") or p.startswith("/") for p in parts):
+        raise HTTPException(404)
+    f = DATA / path
+    if storage.ON:
+        return RedirectResponse(storage.url(storage.key(f)), 302)
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
 app.mount("/web", StaticFiles(directory=WEB), name="web")
 
 
