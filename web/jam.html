@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-DJ jam</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 600px; background: #fff; color: #111; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 20px 0 8px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  ul { padding-left: 18px; }
+  li { margin: 4px 0; }
+  input { padding: 6px; font-size: 16px; box-sizing: border-box; }
+  button { margin: 2px; padding: 4px 10px; }
+  .big { font-size: 15px; }
+  .muted { color: #777; font-size: 12px; }
+  .err { color: #b00; }
+  #ytForm { display: flex; gap: 4px; }
+  #ytQ { flex: 1; min-width: 0; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1 id="whose">Jam</h1>
+<div id="jam">
+  <p id="now" class="big"></p>
+
+  <h2>Add songs</h2>
+  <form id="ytForm"><input id="ytQ" placeholder="Song name, or a playlist link"> <button>Search</button></form>
+  <p class="muted">YouTube search, or paste a YouTube, Spotify or Apple Music playlist link. The DJ fits every song into the set.</p>
+  <div id="ytResults"></div>
+
+  <details id="library">
+    <summary>Add from my library</summary>
+    <input id="libFilter" placeholder="Filter" style="width:100%; margin-top:8px">
+    <table><tbody id="libRows"></tbody></table>
+  </details>
+
+  <h2>Your songs</h2>
+  <ul id="mine"></ul>
+</div>
+<p id="ended" class="big" hidden>This jam has ended.</p>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+window.jamCode = location.pathname.split("/")[2];  // youtube.js adds to this jam instead of your library
+let state = null, library = [];
+
+function ended() {
+  $("jam").hidden = true; $("ended").hidden = false; $("whose").textContent = "Jam";
+  clearInterval(timer);
+}
+
+async function refresh() {
+  const r = await fetch(`/api/jams/${jamCode}`);
+  if (r.status === 404) return ended();
+  if (!r.ok) { $("now").innerHTML = `<span class=err>${esc((await r.json()).detail ?? "Couldn't load the jam.")}</span>`; return; }
+  state = await r.json();
+  $("whose").textContent = `${state.host}'s jam`;
+  $("now").textContent = state.now ? `Playing now: ${state.now}` : "Nothing playing yet.";
+  const label = s => s === "ready" ? "ready" : s === "error" ? "couldn't be prepared" : "preparing";
+  const dl = d => d.status === "error" ? "couldn't download" : d.status === "downloading" ? `downloading ${Math.round(d.progress * 100)}%` : "downloading";
+  $("mine").innerHTML = [
+    ...state.downloading.map(d => `<li class="${d.status === "error" ? "err" : ""}">${esc(d.title)} <span class=muted>· ${dl(d)}</span></li>`),
+    ...state.songs.map(s => `<li class="${s.status === "error" ? "err" : ""}">${esc(s.title)} <span class=muted>· ${label(s.status)}${s.from_library ? " · from your library" : ""}</span></li>`),
+  ].join("") || "<li class=muted>None yet.</li>";
+  showLibrary();
+}
+
+let shown = "";
+function showLibrary() {
+  const added = new Set(state?.songs.map(s => s.id)), q = $("libFilter").value.toLowerCase();
+  const key = [...added, q, library.length].join();
+  if (key === shown) return;  // redrawn only on a change, so a tap never lands mid-redraw
+  shown = key;
+  $("libRows").innerHTML = library.filter(t => t.status === "ready" && t.title.toLowerCase().includes(q)).map(t =>
+    `<tr><td style="width:80px">${added.has(t.id) ? "<button disabled>Added</button>" : `<button data-id="${t.id}">Add</button>`}</td>
+     <td>${esc(t.title.replace(/\.[^.]+$/, ""))}</td></tr>`).join("") || "<tr><td class=muted>No ready songs in your library.</td></tr>";
+  for (const b of $("libRows").querySelectorAll("button[data-id]")) b.onclick = async () => {
+    b.disabled = true;
+    const r = await fetch(`/api/jams/${jamCode}/songs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.id }) });
+    if (r.status === 404 && (await r.json()).detail === "This jam has ended.") return ended();
+    refresh();
+  };
+}
+$("library").ontoggle = async () => {
+  if (!$("library").open) return;
+  library = await (await fetch("/api/tracks")).json(); shown = "";
+  showLibrary();
+};
+$("libFilter").oninput = showLibrary;
+
+// Not while the tab is hidden, as on the main page.
+const timer = setInterval(() => document.hidden || refresh(), 2000);
+document.addEventListener("visibilitychange", () => document.hidden || refresh());
+refresh();
+</script>
+<script src="/web/youtube.js"></script>
+</body>
+</html>
