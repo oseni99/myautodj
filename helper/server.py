@@ -86,7 +86,13 @@ async def _sign_in_check(request, call_next):
             if request.url.path == "/":
                 return RedirectResponse("/login", 303)
             return PlainTextResponse("Not signed in", 401)
-    return await call_next(request)
+    response = await call_next(request)
+    user = request.state.user
+    if user and request.cookies.get("mydj_name") != user:
+        # Readable by the page, which keeps each person's queued songs and ticks under their name.
+        # It proves nothing: mydj_user decides who you are.
+        response.set_cookie("mydj_name", user, max_age=365 * 86400, secure=True, samesite="lax")
+    return response
 
 
 @app.middleware("http")

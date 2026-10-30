@@ -82,3 +82,13 @@ def test_songs_are_shared_but_each_list_is_its_own(server, deleted):
     assert b.delete(f"/api/tracks/{tid}").status_code == 200
     assert deleted == [tid] and not (server.DATA / tid).exists(), "the last delete removes the song"
     assert json.loads(server.USERS.read_text())["bob"]["songs"] == [], "users.json reflects the delete"
+
+
+def test_the_page_learns_who_is_signed_in_from_mydj_name(server, deleted):
+    a, _ = sign_up(server, "ann")
+    a.get("/api/me")
+    assert a.cookies.get("mydj_name") == "ann", "a signed-in request tells the page whose lists to use"
+    signed = a.cookies.get("mydj_user")
+    r = TestClient(server.app, base_url="https://testserver").get(
+        "/api/me", headers={"Cookie": f"mydj_user={signed}; mydj_name=bob"})  # bob's name left in this browser
+    assert "mydj_name=ann" in r.headers.get("set-cookie", ""), "a name left by someone else is corrected"

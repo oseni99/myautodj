@@ -116,8 +116,6 @@ fetch(API + "/api/me").then(r => r.json()).then(({ name }) => {
   who.querySelector("a").onclick = async e => {
     e.preventDefault();
     await fetch(API + "/api/logout", { method: "POST" });
-    // This browser may be shared: the next person mustn't download your queued songs or inherit your ticks.
-    try { localStorage.removeItem("incoming"); localStorage.removeItem("picked"); } catch {}
     location.replace("/login");
   };
 });
@@ -205,10 +203,23 @@ async function showPreparing() {
     return `<li class="${(t ?? s)?.status === "error" ? "err" : ""}">${esc(i.title)} · ${esc(status)}</li>`;
   }).join("") + "</ul>";
 }
+// Each person's queued songs and ticks are kept under their name, so whoever signs in next on this
+// browser never inherits them. The server sets the readable mydj_name cookie; locally there's none.
+const me = (document.cookie.match(/(?:^|; )mydj_name=([^;]*)/) || [])[1] || "";
+function storeKey(key) {
+  const mine = me ? `${key}:${me}` : key;
+  try {  // lists saved before names existed belong to whoever signs in first
+    if (mine !== key && localStorage.getItem(key) && !localStorage.getItem(mine)) {
+      localStorage.setItem(mine, localStorage.getItem(key)); localStorage.removeItem(key);
+    }
+  } catch {}
+  return mine;
+}
+const INCOMING = storeKey("incoming"), PICKED = storeKey("picked");
 // Playlist songs that join the mix by themselves once they're analysed.
 let incoming = [];
-try { incoming = JSON.parse(localStorage.getItem("incoming") || "[]"); } catch {}
-const saveIncoming = () => { try { localStorage.setItem("incoming", JSON.stringify(incoming)); } catch {} };
+try { incoming = JSON.parse(localStorage.getItem(INCOMING) || "[]"); } catch {}
+const saveIncoming = () => { try { localStorage.setItem(INCOMING, JSON.stringify(incoming)); } catch {} };
 window.addIncoming = items => {
   for (const i of items) if (!incoming.some(x => x.id === i.id)) incoming.push(i);
   saveIncoming(); refresh();
@@ -216,13 +227,13 @@ window.addIncoming = items => {
 // Songs left out of the mix: every song until you tick it. Your ticks are
 // remembered in this browser.
 let picked = new Set();
-try { picked = new Set(JSON.parse(localStorage.getItem("picked") || "[]")); } catch {}
+try { picked = new Set(JSON.parse(localStorage.getItem(PICKED) || "[]")); } catch {}
 const excluded = new Set(), seen = new Set();
 const inMix = t => {
   if (!seen.has(t.id)) { seen.add(t.id); if (!picked.has(t.id)) excluded.add(t.id); }
   return !excluded.has(t.id);
 };
-const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
+const savePicks = () => { try { localStorage.setItem(PICKED, JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); incoming = []; saveIncoming(); savePicks(); refresh(); };
 // Not while the tab is hidden: each request keeps the cloud app (and its bill) running.
 setInterval(() => document.hidden || refresh(), 2000);
