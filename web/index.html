@@ -116,6 +116,8 @@ fetch(API + "/api/me").then(r => r.json()).then(({ name }) => {
   who.querySelector("a").onclick = async e => {
     e.preventDefault();
     await fetch(API + "/api/logout", { method: "POST" });
+    // This browser may be shared: the next person mustn't download your queued songs or inherit your ticks.
+    try { localStorage.removeItem("incoming"); localStorage.removeItem("picked"); } catch {}
     location.replace("/login");
   };
 });
