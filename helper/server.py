@@ -500,13 +500,13 @@ def signup(req: Account):
     if not INVITE or not hmac.compare_digest(req.invite.encode(), INVITE.encode()):
         raise HTTPException(403, "That invite code isn't right.")
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", name):
-        raise HTTPException(400, "Names are up to 32 letters, numbers, - or _.")
+        raise HTTPException(400, "Usernames are up to 32 letters, numbers, - or _.")
     if len(req.password) < 6:
         raise HTTPException(400, "Passwords need at least 6 characters.")
     salt = secrets.token_bytes(16)
     with _import_lock, _users_lock:  # the first account takes every song, so no import may slip in between
         if name in _users:
-            raise HTTPException(409, "That name is taken.")
+            raise HTTPException(409, "That username is taken.")
         first = not _users
         songs = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)] if first else []
         _users[name] = {"salt": salt.hex(), "hash": _hash(req.password, salt), "songs": songs}
@@ -519,7 +519,7 @@ def login(req: Account):
     name = req.name.strip().lower()
     u = _users.get(name)
     if not u or not hmac.compare_digest(_hash(req.password, bytes.fromhex(u["salt"])), u["hash"]):
-        raise HTTPException(401, "Wrong name or password.")
+        raise HTTPException(401, "Wrong username or password.")
     return _signed_in(name)
 
 
