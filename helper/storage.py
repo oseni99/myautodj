@@ -83,31 +83,41 @@ def url(k: str, expires: int = 3600) -> str:
 
 
 # meta.json is rewritten many times a minute; only its latest version needs to reach the bucket.
-_pending: set[Path] = set()
+_pending: dict[Path, bool] = {}  # path -> skip it if the bucket already has it at the same size
 _pending_cv = threading.Condition()
 _sending = threading.Lock()  # a song's delete waits for an upload in flight, so it can't come back
+_in_flight: Path | None = None
 
 
-def put_later(path: Path) -> None:
+def put_later(path: Path, check: bool = False) -> None:
     if ON:
         with _pending_cv:
-            _pending.add(path)
+            _pending[path] = _pending.get(path, True) and check
             _pending_cv.notify()
 
 
+def uploading(path: Path) -> bool:
+    with _pending_cv:
+        return path in _pending or path == _in_flight
+
+
 def _uploader() -> None:
+    global _in_flight
     while True:
         with _pending_cv:
             _pending_cv.wait_for(lambda: _pending)
-            path = _pending.pop()
+            path, check = _pending.popitem()
+            _in_flight = path
         try:
             with _sending:
                 if path.exists():
-                    put(path)
+                    (sync if check else put)(path)
         except Exception as e:  # tried again shortly; the next write would send it anyway
             print(f"R2 upload of {key(path)} failed: {type(e).__name__}", flush=True)
             time.sleep(5)
-            put_later(path)
+            put_later(path, check)
+        finally:
+            _in_flight = None
 
 
 if ON:
@@ -119,7 +129,8 @@ def delete(tid: str) -> None:
     if not ON:
         return
     with _pending_cv:
-        _pending.difference_update({p for p in _pending if p.parent.name == tid})
+        for p in [p for p in _pending if DATA / tid in p.parents]:
+            del _pending[p]
     with _sending:
         for prefix in (f"tracks/{tid}/", f"renders/{tid}/"):
             for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):

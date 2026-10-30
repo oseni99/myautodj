@@ -186,12 +186,12 @@ def _next_planned() -> str:
 def _split(tid: str) -> None:
     meta = _read_meta(tid)
     stems = [DATA / tid / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")]
-    have = all(storage.ensure(f).exists() for f in stems)
-    if not (have and "stems" in meta):
+    have = all(storage.ensure(f).exists() for f in stems) and "stems" in meta
+    if not have:
         _update(tid, status="splitting stems")
         _update(tid, **_separate(tid, DATA / tid / meta["file"]))
     for f in stems:
-        storage.sync(f)
+        storage.put_later(f, check=have)
     _advance(tid, "finishing")
 
 
@@ -225,6 +225,10 @@ def _worker(take, stage) -> None:
 for _take, _stage in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish)):
     threading.Thread(target=_worker, args=(_take, _stage), daemon=True).start()
 storage.pull_metas()
+# A queued upload is lost if the helper stops first, so check every song's files against the bucket.
+for _p in DATA.glob("*/meta.json"):
+    for _f in [_p.parent / json.loads(_p.read_text())["file"], *(_p.parent / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")), *_p.parent.glob("hits/*.wav")]:
+        storage.put_later(_f, check=True)
 # Pick up anything left unfinished when the helper last stopped, at the stage it reached.
 for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
     _m = json.loads(_p.read_text())
@@ -258,7 +262,7 @@ def _import(body: bytes, filename: str, library_path: Path, **extra) -> dict:
     folder.mkdir(exist_ok=True)
     name = "original" + Path(filename).suffix.lower()
     (folder / name).write_bytes(body)
-    storage.put(folder / name)
+    storage.put_later(folder / name)
     meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
             "status": "queued", "library_path": str(library_path), **extra}
     _write_meta(tid, meta)
@@ -501,11 +505,11 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
 @app.get("/data/{path:path}")
 def data_file(path: str):
     """A song's files: from the R2 bucket through a signed link, or from this Mac when R2 is off."""
-    parts = Path(path).parts
-    if len(parts) < 2 or any(p in ("", ".", "..") or p.startswith("/") for p in parts):
+    parts = path.split("/")  # not Path(): it drops "." and empty parts before they can be refused
+    if len(parts) < 2 or any(p in ("", ".", "..") for p in parts):
         raise HTTPException(404)
     f = DATA / path
-    if storage.ON:
+    if storage.ON and not storage.uploading(f):
         return RedirectResponse(storage.url(storage.key(f)), 302)
     if not f.is_file():
         raise HTTPException(404)
