@@ -10,6 +10,7 @@ python-multipart
 boto3  # R2 bucket (S3 API)
 modal  # sends the heavy work to cloud/worker.py when R2 is on
 python-dotenv  # reads helper/r2.env
+segno==1.6.6  # the jam's QR code
 beat-this @ git+https://github.com/CPJKU/beat_this.git
 yt-dlp[default]  # YouTube search/download; uses Node (already installed) as its JS runtime
 # Also needs the Rubber Band command-line tool: brew install rubberband

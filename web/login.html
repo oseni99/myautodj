@@ -38,10 +38,11 @@ $("switch").onclick = e => {
 };
 $("form").onsubmit = async e => {
   e.preventDefault();
-  const body = { name: $("name").value, password: $("password").value, invite: $("invite").value };
+  const body = { name: $("name").value, password: $("password").value, invite: $("invite").value,
+    next: new URLSearchParams(location.search).get("next") ?? "" };
   const r = await fetch(signingUp ? "/api/signup" : "/api/login",
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (r.ok) return location.replace("/");
+  if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
   const detail = (await r.json().catch(() => ({}))).detail;
   $("msg").textContent = typeof detail === "string" ? detail : "Fill in every field.";
 };

@@ -1,0 +1,103 @@
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from test_users import deleted, ids, server, sign_up  # noqa: F401  fixtures shared with the sign-in tests
+
+
+@pytest.fixture
+def jam(server, deleted, monkeypatch):
+    """ann hosts a jam and bob has opened its link; returns (ann, bob, code)."""
+    monkeypatch.setattr(server, "_jams", {})
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    code = a.post("/api/jams").json()["code"]
+    assert b.get(f"/jam/{code}").status_code == 200
+    return a, b, code
+
+
+def ready(server, body, name="Song.mp3", user=None, jam=None):
+    tid = server._import(body, name, user, jam)["id"]
+    server._update(tid, status="ready")
+    return tid
+
+
+def test_a_guest_joins_by_the_link_and_adds_a_youtube_song(server, jam, monkeypatch, tmp_path):
+    a, b, code = jam
+    assert server._jams[code]["guests"] == ["bob"], "opening the link joined bob"
+
+    def fake_download(vid, folder, progress):
+        (folder / "Ann's Pick.opus").write_bytes(b"from youtube " + vid.encode())
+        return folder / "Ann's Pick.opus"
+    monkeypatch.setattr(server.youtube, "download", fake_download)
+    monkeypatch.setattr(server.genre, "find", lambda *a: None)
+    monkeypatch.setattr(server._downloader, "submit", lambda f, *args: f(*args))
+    r = b.post("/api/youtube/download", json={"id": "vid12345678", "title": "Pick", "jam": code})
+    assert r.status_code == 200
+    tid = server.downloads[("bob", "vid12345678")]["track_id"]
+    assert ids(b) == [], "a song added to the jam isn't in the adder's library"
+    assert [t["id"] for t in a.get("/api/jams/mine").json()["tracks"]] == [tid], "the host's page gets it to play"
+    assert [s["id"] for s in b.get(f"/api/jams/{code}").json()["songs"]] == [tid], "bob sees his own song"
+    assert a.post("/api/jams").json()["code"] == code, "one jam per host: starting again returns it"
+
+
+def test_strangers_and_guests_have_limits(server, jam):
+    a, b, code = jam
+    out = TestClient(server.app, base_url="https://testserver")
+    r = out.get(f"/jam/{code}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/login?next=/jam/{code}", "signed out: sign in first"
+    assert out.post(f"/api/jams/{code}/songs", json={"id": "x"}).status_code == 401, "signed out can't add"
+    c, _ = sign_up(server, "carl")
+    assert c.get(f"/api/jams/{code}").status_code == 403, "signed in but never opened the link"
+    assert b.delete(f"/api/jams/{code}").status_code == 403, "a guest can't end the jam"
+    assert b.get(f"/api/jams/{code}/qr.svg", params={"base": "https://x"}).status_code == 403, "nor get its QR code"
+    qr = a.get(f"/api/jams/{code}/qr.svg", params={"base": "https://dj.example.com"})
+    assert qr.status_code == 200 and qr.text.startswith("<?xml") and "<svg" in qr.text, "the host gets the QR code"
+
+
+def test_a_library_song_stays_in_the_library_after_the_jam(server, jam, deleted):
+    a, b, code = jam
+    tid = b.post("/api/tracks", files={"file": ("Mine.mp3", b"bob's own song")}).json()["id"]
+    server._update(tid, status="ready")
+    assert b.post(f"/api/jams/{code}/songs", json={"id": tid}).status_code == 200
+    assert b.post(f"/api/jams/{code}/songs", json={"id": "notmine12345"}).status_code == 404, "only your own songs"
+    assert a.delete(f"/api/jams/{code}").status_code == 200
+    assert tid in ids(b) and deleted == [], "ending the jam leaves bob's library alone"
+    assert b.get(f"/api/jams/{code}").status_code == 404, "the guest page learns the jam ended"
+
+
+def test_ending_trashes_only_songs_nobody_else_has(server, jam, deleted):
+    a, b, code = jam
+    c, _ = sign_up(server, "carl")
+    other = c.post("/api/jams").json()["code"]
+    only = ready(server, b"jam only", user="bob", jam=code)
+    shared = ready(server, b"in two jams", user="bob", jam=code)
+    server._jam_add(other, shared, "carl", from_library=False)
+    kept = ready(server, b"ann has it", user="bob", jam=code)
+    server._add_to("ann", kept)
+    preparing = server._import(b"still preparing", "Slow.mp3", "bob", code)["id"]
+    a.delete(f"/api/jams/{code}")
+    assert deleted == [only], "only the song nobody else has is deleted"
+    assert (server.DATA / shared).exists() and (server.DATA / kept).exists()
+    server._update(preparing, status="ready")
+    server._trash_if_unused(preparing)  # what the worker does after each stage
+    assert deleted == [only, preparing], "a song still preparing at the end goes once it's done"
+
+
+def test_a_jam_with_no_new_song_for_12_hours_ends_itself(server, jam, deleted):
+    a, b, code = jam
+    tid = ready(server, b"old jam song", user="bob", jam=code)
+    server._jams[code]["last_added"] = time.time() - 13 * 3600
+    assert b.get(f"/api/jams/{code}").status_code == 404
+    assert a.get("/api/jams/mine").json() is None and deleted == [tid]
+
+
+def test_sign_in_only_goes_back_to_a_jam(server, deleted):
+    sign_up(server, "ann")
+    c = TestClient(server.app, base_url="https://testserver")
+    for asked, went in [("/jam/k7m2qx", "/jam/k7m2qx"), ("", "/"), ("https://evil.example", "/"),
+                        ("//evil.example", "/"), ("/jam/../api/x", "/"), ("/jam/k7m2qx/../../x", "/")]:
+        r = c.post("/api/login", json={"name": "ann", "password": "secret1", "next": asked})
+        assert r.json()["next"] == went, f"next={asked!r}"

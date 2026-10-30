@@ -18,8 +18,10 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 import modal
+import segno
 import soundfile as sf
 from fastapi import FastAPI, UploadFile, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -63,6 +65,29 @@ def _save_users() -> None:
     storage.put(USERS)  # now, not later: the container can stop before a queued upload goes
 
 
+# One phone plays the mix; friends who opened its link add songs. jams.json:
+# {code: {"code", "host", "started", "last_added", "guests": [name, ...], "now": song id or None,
+#         "songs": [{"id": song id, "by": name, "added": time, "from_library": bool}, ...]}}
+# A jam only lists song ids; the songs are the shared ones. When it ends, a song nobody's list
+# and no other jam has is deleted like any other.
+JAMS = DATA / "jams.json"
+_jams_lock = threading.Lock()
+storage.ensure(JAMS)
+_jams: dict[str, dict] = json.loads(JAMS.read_text()) if JAMS.exists() else {}
+JAM_IDLE = 12 * 3600  # a jam with no new song for this long ends the next time it's looked at
+CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o or 1/i/l to misread
+# shortcut: kept in memory, so a song still preparing when its jam ended stays if the app restarts
+# first; sweep songs on nobody's list at startup if that ever leaves many behind.
+_trash_when_done: set[str] = set()
+
+
+def _save_jams() -> None:
+    tmp = JAMS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_jams))
+    tmp.replace(JAMS)
+    storage.put(JAMS)  # now, not later, as with users.json
+
+
 def _hash(password: str, salt: bytes) -> str:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
@@ -85,6 +110,8 @@ async def _sign_in_check(request, call_next):
         if not request.state.user and request.url.path not in OPEN:
             if request.url.path == "/":
                 return RedirectResponse("/login", 303)
+            if request.url.path.startswith("/jam/"):  # a scanned jam code: sign in, then join
+                return RedirectResponse("/login?next=" + quote(request.url.path), 303)
             return PlainTextResponse("Not signed in", 401)
     response = await call_next(request)
     user = request.state.user
@@ -241,6 +268,8 @@ def _worker(take, stage) -> None:
             stage(tid)
         except Exception as e:  # surface the failure on the page
             _update(tid, status="error", error=f"{type(e).__name__}: {e}")
+        if tid in _trash_when_done:
+            _trash_if_unused(tid)
 
 
 for _take, _stage in [s for s in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish))
@@ -283,11 +312,15 @@ def _mine(user: str | None) -> list[Path]:
     return [p for p in metas if p.parent.name in mine]
 
 
-def _import(body: bytes, filename: str, user: str | None = None, **extra) -> dict:
-    """Register a song by its content; reuse its stems if it was imported before."""
+def _import(body: bytes, filename: str, user: str | None = None, jam: str | None = None, **extra) -> dict:
+    """Register a song by its content; reuse its stems if it was imported before. With a jam's
+    code, the song goes on that jam's list instead of the person's own."""
     tid = hashlib.sha1(body).hexdigest()[:12]
     with _import_lock:
-        _add_to(user, tid)
+        if jam:
+            _jam_add(jam, tid, user, from_library=False)
+        else:
+            _add_to(user, tid)
         if _meta_path(tid).exists():
             _update(tid, **extra)
             if _read_meta(tid)["status"] == "error":
@@ -322,17 +355,29 @@ def delete_track(tid: str, request: Request):
             with _users_lock:
                 _users[user]["songs"].remove(tid)
                 _save_users()
-                if any(tid in u["songs"] for u in _users.values()):
-                    return {"deleted": tid}
-        original = DATA / tid / meta["file"]
-        storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
-        if not storage.ON and original.exists():  # without it: the Mac's Trash
-            trash = Path.home() / ".Trash" / Path(meta["title"]).name
-            if trash.exists():
-                trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
-            shutil.move(original, trash)
-        shutil.rmtree(DATA / tid)
+            if not _unused(tid):
+                return {"deleted": tid}
+        _trash(tid, meta)
     return {"deleted": tid}
+
+
+def _unused(tid: str) -> bool:
+    """No person's list and no jam has the song. Call with _import_lock held."""
+    with _users_lock, _jams_lock:
+        return not any(tid in u["songs"] for u in _users.values()) and \
+            not any(s["id"] == tid for j in _jams.values() for s in j["songs"])
+
+
+def _trash(tid: str, meta: dict) -> None:
+    """Delete a finished song for good. Call with _import_lock held."""
+    original = DATA / tid / meta["file"]
+    storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
+    if not storage.ON and original.exists():  # without it: the Mac's Trash
+        trash = Path.home() / ".Trash" / Path(meta["title"]).name
+        if trash.exists():
+            trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
+        shutil.move(original, trash)
+    shutil.rmtree(DATA / tid)
 
 
 @app.post("/api/tracks")
@@ -351,7 +396,7 @@ downloads: dict[tuple, dict] = {}  # (person, video id) -> progress shown on the
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
-def _download(user: str | None, vid: str) -> None:
+def _download(user: str | None, vid: str, jam: str | None = None) -> None:
     state = downloads[(user, vid)]
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
@@ -361,7 +406,7 @@ def _download(user: str | None, vid: str) -> None:
             state.update(status="saving", progress=1.0)
             # Label uploads are titled without the artist; the saved file name has it.
             genre_lookup = found.result() or genre.find(str(path), path.name)
-            meta = _import(path.read_bytes(), path.name, user, youtube_id=vid, genre_lookup=genre_lookup,
+            meta = _import(path.read_bytes(), path.name, user, jam, youtube_id=vid, genre_lookup=genre_lookup,
                            source_url=f"https://www.youtube.com/watch?v={vid}")
             state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
@@ -369,8 +414,11 @@ def _download(user: str | None, vid: str) -> None:
 
 
 @app.get("/api/youtube/search")
-def youtube_search(q: str, response: Response, request: Request):
-    have = {json.loads(p.read_text()).get("youtube_id") for p in _mine(request.state.user)}
+def youtube_search(q: str, response: Response, request: Request, jam: str = ""):
+    """`in_library` means already on your list, or with a jam's code, already in that jam."""
+    songs = ([_meta_path(s["id"]) for s in _member(jam, request)["songs"]] if jam
+             else _mine(request.state.user))
+    have = {json.loads(p.read_text()).get("youtube_id") for p in songs if p.exists()}
     service = next((m for m in (spotify, applemusic) if m.playlist_id(q)), None)
     if service:
         try:
@@ -389,21 +437,203 @@ def youtube_search(q: str, response: Response, request: Request):
 class DownloadRequest(BaseModel):
     id: str
     title: str = ""
+    jam: str = ""  # a jam's code: the song goes to that jam, not to your list
 
 
 @app.post("/api/youtube/download")
 def youtube_download(req: DownloadRequest, request: Request):
+    if req.jam:
+        _member(req.jam, request)
     at = (request.state.user, req.id)
     if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
         return downloads[at]
-    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0}
-    _downloader.submit(_download, *at)
+    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam}
+    _downloader.submit(_download, *at, req.jam or None)
     return downloads[at]
 
 
 @app.get("/api/youtube/downloads")
 def youtube_downloads(request: Request):
     return [s for (user, _), s in list(downloads.items()) if user == request.state.user]
+
+
+# ---------- jams ----------
+def _jam_add(code: str, tid: str, by: str | None, from_library: bool) -> None:
+    with _jams_lock:
+        jam = _jams.get(code)
+        if not jam:
+            raise ValueError("This jam has ended.")
+        if not any(s["id"] == tid and s["by"] == by for s in jam["songs"]):
+            jam["songs"].append({"id": tid, "by": by, "added": time.time(), "from_library": from_library})
+        jam["last_added"] = time.time()
+        _save_jams()
+
+
+def _trash_if_unused(tid: str) -> None:
+    with _import_lock:
+        if not _meta_path(tid).exists():
+            _trash_when_done.discard(tid)
+            return
+        meta = _read_meta(tid)
+        if meta["status"] not in ("ready", "error"):  # a worker still writes to its folder; tried after each stage
+            return
+        _trash_when_done.discard(tid)
+        if _unused(tid):
+            _trash(tid, meta)
+
+
+def _end_jam(code: str) -> None:
+    with _jams_lock:
+        jam = _jams.pop(code, None)
+        if jam:
+            _save_jams()
+    for tid in {s["id"] for s in jam["songs"]} if jam else ():
+        _trash_when_done.add(tid)
+        _trash_if_unused(tid)
+
+
+def _live_jam(code: str) -> dict | None:
+    jam = _jams.get(code)
+    if jam and time.time() - jam["last_added"] > JAM_IDLE:
+        _end_jam(code)
+        return None
+    return jam
+
+
+def _signed_in_user(request: Request) -> str:
+    if not request.state.user:  # sign-in off: there's nobody to be a host or a guest
+        raise HTTPException(403, "Jams need sign-in.")
+    return request.state.user
+
+
+def _member(code: str, request: Request) -> dict:
+    user = _signed_in_user(request)
+    jam = _live_jam(code)
+    if not jam:
+        raise HTTPException(404, "This jam has ended.")
+    if user != jam["host"] and user not in jam["guests"]:
+        raise HTTPException(403, "Open the jam's link to join it.")
+    return jam
+
+
+def _hosted(code: str, request: Request) -> dict:
+    jam = _member(code, request)
+    if request.state.user != jam["host"]:
+        raise HTTPException(403, "Only the host can do that.")
+    return jam
+
+
+def _title(meta: dict) -> str:
+    return re.sub(r"\s*\[[\w-]{8,}\]", "", Path(meta["title"]).stem)  # without the YouTube id
+
+
+@app.post("/api/jams")
+def start_jam(request: Request):
+    """Start a jam, or return the one you already host."""
+    user = _signed_in_user(request)
+    for code in [c for c, j in list(_jams.items()) if j["host"] == user]:
+        _live_jam(code)  # one left idle too long ends first
+    with _jams_lock:
+        jam = next((j for j in _jams.values() if j["host"] == user), None)
+        if not jam:
+            code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+            while code in _jams:
+                code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+            jam = _jams[code] = {"code": code, "host": user, "started": time.time(), "last_added": time.time(),
+                                 "guests": [], "songs": [], "now": None}
+            _save_jams()
+    return jam
+
+
+@app.get("/api/jams/mine")
+def my_jam(request: Request):
+    """The jam you host, with its songs as full tracks so your page can plan and play them; null if none."""
+    user = _signed_in_user(request)
+    code = next((c for c, j in list(_jams.items()) if j["host"] == user), None)
+    jam = code and _live_jam(code)
+    if not jam:
+        return None
+    ids = dict.fromkeys(s["id"] for s in jam["songs"])
+    return {**jam, "tracks": [_read_meta(t) for t in ids if _meta_path(t).exists()]}
+
+
+@app.delete("/api/jams/{code}")
+def end_jam(code: str, request: Request):
+    _hosted(code, request)
+    _end_jam(code)
+    return {"ended": code}
+
+
+@app.get("/api/jams/{code}")
+def jam_state(code: str, request: Request):
+    """What a guest sees: whose jam, what's playing, and their own songs with their progress."""
+    jam, user = _member(code, request), request.state.user
+    metas = {s["id"]: _read_meta(s["id"]) for s in jam["songs"] if _meta_path(s["id"]).exists()}
+    return {"code": code, "host": jam["host"],
+            "now": _title(metas[jam["now"]]) if jam["now"] in metas else None,
+            "songs": [{"id": s["id"], "title": _title(metas[s["id"]]), "status": metas[s["id"]]["status"],
+                       "from_library": s["from_library"]}
+                      for s in jam["songs"] if s["by"] == user and s["id"] in metas],
+            "downloading": [d for (u, _), d in list(downloads.items())
+                            if u == user and d.get("jam") == code and d["status"] != "done"]}
+
+
+class JamSong(BaseModel):
+    id: str  # a song on your own list
+
+
+@app.post("/api/jams/{code}/songs")
+def add_to_jam(code: str, req: JamSong, request: Request):
+    """Add a song from your own list; it stays on your list after the jam. YouTube songs come
+    in through /api/youtube/download with the jam's code."""
+    _member(code, request)
+    if req.id not in _users[request.state.user]["songs"]:
+        raise HTTPException(404)
+    with _import_lock:  # so an ending jam's cleanup can't run between the check and the add
+        try:
+            _jam_add(code, req.id, request.state.user, from_library=True)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+    return {"added": req.id}
+
+
+class NowPlaying(BaseModel):
+    id: str | None
+
+
+@app.post("/api/jams/{code}/now")
+def jam_now(code: str, req: NowPlaying, request: Request):
+    """The host's page reports the song playing, for the guests' pages."""
+    _hosted(code, request)
+    with _jams_lock:
+        if code in _jams:
+            _jams[code]["now"] = req.id
+            _save_jams()
+    return {"now": req.id}
+
+
+@app.get("/api/jams/{code}/qr.svg")
+def jam_qr(code: str, base: str, request: Request):
+    """The jam's link as a QR code, drawn here so no outside site sees it. `base` is the page's own
+    address: behind the Cloudflare Worker, this app only sees Modal's."""
+    _hosted(code, request)
+    if not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+", base):
+        raise HTTPException(400)
+    buf = io.BytesIO()
+    segno.make(f"{base}/jam/{code}", error="m").save(buf, kind="svg", scale=8, border=2)
+    return Response(buf.getvalue(), media_type="image/svg+xml")
+
+
+@app.get("/jam/{code}")
+def jam_page(code: str, request: Request):
+    """Opening a jam's link joins it."""
+    user, jam = request.state.user, _live_jam(code)
+    if user and jam and user != jam["host"] and user not in jam["guests"]:
+        with _jams_lock:
+            if code in _jams:
+                _jams[code]["guests"].append(user)
+                _save_jams()
+    return FileResponse(WEB / "jam.html")
 
 
 class StemOrder(BaseModel):
@@ -494,10 +724,12 @@ class Account(BaseModel):
     name: str
     password: str
     invite: str = ""
+    next: str = ""  # where the sign-in page goes afterwards
 
 
-def _signed_in(name: str) -> JSONResponse:
-    response = JSONResponse({"name": name})
+def _signed_in(name: str, next: str = "") -> JSONResponse:
+    # Only back to a jam: any other address here would let a link send people off-site after sign-in.
+    response = JSONResponse({"name": name, "next": next if re.fullmatch(r"/jam/[a-z0-9]{1,16}", next) else "/"})
     response.set_cookie("mydj_user", f"{name}.{_sign(name)}", max_age=365 * 86400,
                         httponly=True, secure=True, samesite="lax")
     return response
@@ -520,7 +752,7 @@ def signup(req: Account):
         songs = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)] if first else []
         _users[name] = {"salt": salt.hex(), "hash": _hash(req.password, salt), "songs": songs}
         _save_users()
-    return _signed_in(name)
+    return _signed_in(name, req.next)
 
 
 @app.post("/api/login")
@@ -529,7 +761,7 @@ def login(req: Account):
     u = _users.get(name)
     if not u or not hmac.compare_digest(_hash(req.password, bytes.fromhex(u["salt"])), u["hash"]):
         raise HTTPException(401, "Wrong username or password.")
-    return _signed_in(name)
+    return _signed_in(name, req.next)
 
 
 @app.post("/api/logout")

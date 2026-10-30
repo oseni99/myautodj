@@ -49,7 +49,7 @@ def test_sign_up_needs_the_invite(server, deleted, monkeypatch):
 def test_first_account_gets_every_song_the_second_none(server, deleted):
     old = server._import(b"an old song", "Old.mp3")["id"]
     a, r = sign_up(server, "Ann")
-    assert r.json() == {"name": "ann"} and a.get("/api/me").json() == {"name": "ann"}, "names are lowercased"
+    assert r.json()["name"] == "ann" and a.get("/api/me").json() == {"name": "ann"}, "names are lowercased"
     assert old in ids(a), "the first account has the songs already there"
     b, _ = sign_up(server, "bob")
     assert ids(b) == [], "the second account starts empty"
