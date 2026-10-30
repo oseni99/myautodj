@@ -81,8 +81,8 @@ def _filename(info: dict) -> str:
     return _clean(f"{artist} - {title}" if artist else title)
 
 
-def download(video_id: str, library: Path, progress) -> Path:
-    """Download the best audio of a video into `library`. `progress(fraction)` is called as it goes."""
+def download(video_id: str, folder: Path, progress) -> Path:
+    """Download the best audio of a video into `folder`. `progress(fraction)` is called as it goes."""
     def hook(d):
         if d["status"] == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate")

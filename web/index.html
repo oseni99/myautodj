@@ -38,9 +38,7 @@
 <h1>Auto-DJ test bench</h1>
 
 <div id="drop">Drop songs here, or <input type="file" id="pick" multiple accept="audio/*"></div>
-<p class="muted"><span id="libFolder">Songs folder: <code id="libPath">…</code> <button id="libOpen">Open in Finder</button><br>
-Anything you save or download into that folder shows up here automatically; delete it there to remove it.<br></span>
-Each song is analysed, then split into stems (first 4.5 minutes).</p>
+<p class="muted">Each song is analysed, then split into stems (first 4.5 minutes).</p>
 
 <div id="mix">
   <h2>Mix</h2>
@@ -214,11 +212,6 @@ document.getElementById("clearSet").onclick = () => { seen.forEach(id => exclude
 setInterval(() => document.hidden || refresh(), 2000);
 document.addEventListener("visibilitychange", () => document.hidden || refresh());
 refresh();
-fetch(API + "/api/library").then(r => r.json()).then(l => {
-  document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~");
-  document.getElementById("libFolder").hidden = !!l.cloud;  // in the cloud the bucket is the library
-});
-document.getElementById("libOpen").onclick = () => fetch(API + "/api/library/open", { method: "POST" });
 
 // ---------- player ----------
 const ctx = new AudioContext();

@@ -14,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 def server(tmp_path_factory):
     root = tmp_path_factory.mktemp("mydj")
     os.environ.setdefault("MYDJ_DATA", str(root / "data"))
-    os.environ.setdefault("MYDJ_LIBRARY", str(root / "library"))
     os.environ["R2_BUCKET"] = ""
     return importlib.import_module("server")
 

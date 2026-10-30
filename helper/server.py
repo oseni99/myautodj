@@ -11,7 +11,6 @@ import io
 import json
 import queue
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
@@ -40,8 +39,6 @@ DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
-# Set only in the Modal image (cloud/web.py): the bucket is the library, and there's no music folder.
-CLOUD = os.environ.get("MYDJ_CLOUD") == "1"
 KEY = os.environ.get("MYDJ_KEY", "")  # when set, every request must carry it
 
 app = FastAPI()
@@ -231,128 +228,63 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
         _advance(_m["id"], "queued")
 
 
-# ---------- music library ----------
-# Your songs live as normal files in this folder. Anything added to it is
-# picked up and processed; anything removed disappears from the page.
-LIBRARY = Path(os.environ.get("MYDJ_LIBRARY", Path.home() / "Music" / "mydj")).expanduser()
-AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".webm", ".aif", ".aiff"}
-_seen: dict[str, tuple] = {}  # library path -> (size, mtime) already imported
-_lib_lock = threading.Lock()  # the watcher and downloads both import files
+# ---------- songs ----------
+_import_lock = threading.Lock()  # two imports of the same song would both create its folder
 
 
-def _import(body: bytes, filename: str, library_path: Path | None, **extra) -> dict:
+def _import(body: bytes, filename: str, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before."""
     tid = hashlib.sha1(body).hexdigest()[:12]
-    if _meta_path(tid).exists():
-        _update(tid, **({"library_path": str(library_path)} if library_path else {}), missing=False, **extra)
-        meta = _read_meta(tid)
-        if meta["status"] == "error":
-            _advance(tid, "queued")
+    with _import_lock:
+        if _meta_path(tid).exists():
+            _update(tid, **extra)
+            if _read_meta(tid)["status"] == "error":
+                _advance(tid, "queued")
+            return _read_meta(tid)
+        folder = DATA / tid
+        folder.mkdir(exist_ok=True)
+        name = "original" + Path(filename).suffix.lower()
+        (folder / name).write_bytes(body)
+        storage.put_later(folder / name)
+        _write_meta(tid, {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
+                          "status": "queued", **extra})
+        _advance(tid, "queued")
         return _read_meta(tid)
-    folder = DATA / tid
-    folder.mkdir(exist_ok=True)
-    name = "original" + Path(filename).suffix.lower()
-    (folder / name).write_bytes(body)
-    storage.put_later(folder / name)
-    meta = {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
-            "status": "queued", **({"library_path": str(library_path)} if library_path else {}), **extra}
-    _write_meta(tid, meta)
-    _advance(tid, "queued")
-    return _read_meta(tid)
-
-
-def _scan_library() -> None:
-    present = set()
-    for f in LIBRARY.rglob("*"):
-        if f.suffix.lower() not in AUDIO_EXT or f.name.startswith("."):
-            continue
-        st = f.stat()
-        present.add(str(f))
-        if time.time() - st.st_mtime < 3:  # still being downloaded or copied
-            continue
-        sig = (st.st_size, st.st_mtime)
-        with _lib_lock:
-            if _seen.get(str(f)) != sig:
-                _import(f.read_bytes(), f.name, f)
-                _seen[str(f)] = sig
-    for p in DATA.glob("*/meta.json"):
-        meta = json.loads(p.read_text())
-        lp = meta.get("library_path")
-        if lp and lp not in present and not meta.get("missing"):
-            _update(meta["id"], missing=True)
-
-
-def _adopt_existing() -> None:
-    """Songs added before the library existed get a copy in the library folder."""
-    for p in DATA.glob("*/meta.json"):
-        meta = json.loads(p.read_text())
-        if meta.get("library_path") or meta["title"].startswith("synthetic"):
-            continue
-        dest = LIBRARY / meta["title"]
-        if not dest.exists():
-            dest.write_bytes(storage.ensure(p.parent / meta["file"]).read_bytes())
-        _update(meta["id"], library_path=str(dest))
-
-
-def _library_watcher() -> None:
-    while True:
-        try:
-            _scan_library()
-        except Exception as e:  # keep watching even if one file is unreadable
-            print("library scan failed:", e)
-        time.sleep(5)
 
 
 stretch.prune(DATA)
-if not CLOUD:
-    LIBRARY.mkdir(parents=True, exist_ok=True)
-    _adopt_existing()
-    threading.Thread(target=_library_watcher, daemon=True).start()
 
 
 @app.delete("/api/tracks/{tid}")
 def delete_track(tid: str):
-    """Remove a song: its file goes to the Trash (so it can be put back), and its
+    """Remove a song: its original goes to a trash (so it can be put back), and its
     analysis, stems and renders are deleted (rebuilt if it's ever added again)."""
     if not _meta_path(tid).exists():
         raise HTTPException(404)
     meta = _read_meta(tid)
     if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
         raise HTTPException(409, "Still being prepared. Try again once it's ready.")
-    with _lib_lock:
-        lp = meta.get("library_path")
-        if lp and Path(lp).exists():
-            trash = Path.home() / ".Trash" / Path(lp).name
+    original = DATA / tid / meta["file"]
+    with _import_lock:
+        storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
+        if not storage.ON and original.exists():  # without it: the Mac's Trash
+            trash = Path.home() / ".Trash" / Path(meta["title"]).name
             if trash.exists():
                 trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
-            shutil.move(lp, trash)
-            _seen.pop(lp, None)
-        storage.delete(tid, DATA / tid / meta["file"])  # first: it may need the cached original
+            shutil.move(original, trash)
         shutil.rmtree(DATA / tid)
     return {"deleted": tid}
 
 
 @app.post("/api/tracks")
 async def add_track(file: UploadFile):
-    """Songs dropped on the page are saved into the library folder (in the cloud, the bucket)."""
-    body = await file.read()
-    name = Path(file.filename or "song.mp3").name
-    if CLOUD:
-        return _import(body, name, None)
-    dest = LIBRARY / name
-    if dest.exists() and dest.read_bytes() != body:
-        dest = LIBRARY / f"{dest.stem} ({hashlib.sha1(body).hexdigest()[:6]}){dest.suffix}"
-    if not dest.exists():
-        dest.write_bytes(body)
-    st = dest.stat()
-    _seen[str(dest)] = (st.st_size, st.st_mtime)
-    return _import(body, name, dest)
+    """Songs dropped on the page."""
+    return _import(await file.read(), Path(file.filename or "song.mp3").name)
 
 
 @app.get("/api/tracks")
 def list_tracks():
-    metas = [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
-    return [m for m in metas if not m.get("missing")]
+    return [json.loads(p.read_text()) for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)]
 
 
 # ---------- YouTube ----------
@@ -365,18 +297,13 @@ def _download(vid: str) -> None:
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
-        with tempfile.TemporaryDirectory() as tmp:  # used in the cloud, where the song goes straight to the bucket
-            path = youtube.download(vid, Path(tmp) if CLOUD else LIBRARY,
-                                    lambda f: state.update(status="downloading", progress=round(f, 3)))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = youtube.download(vid, Path(tmp), lambda f: state.update(status="downloading", progress=round(f, 3)))
             state.update(status="saving", progress=1.0)
             # Label uploads are titled without the artist; the saved file name has it.
             genre_lookup = found.result() or genre.find(str(path), path.name)
-            with _lib_lock:
-                if not CLOUD:
-                    st = path.stat()
-                    _seen[str(path)] = (st.st_size, st.st_mtime)
-                meta = _import(path.read_bytes(), path.name, None if CLOUD else path, youtube_id=vid,
-                               genre_lookup=genre_lookup, source_url=f"https://www.youtube.com/watch?v={vid}")
+            meta = _import(path.read_bytes(), path.name, youtube_id=vid, genre_lookup=genre_lookup,
+                           source_url=f"https://www.youtube.com/watch?v={vid}")
             state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
         state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
@@ -430,19 +357,6 @@ def stem_order(req: StemOrder):
     with _stems_cv:
         _stem_order = req.ids
     return {"ok": True}
-
-
-@app.get("/api/library")
-def library_info():
-    return {"path": f"R2 bucket {storage.BUCKET}", "cloud": True} if CLOUD else {"path": str(LIBRARY)}
-
-
-if not CLOUD:
-    @app.post("/api/library/open")
-    def open_library():
-        """Show the library folder in Finder."""
-        subprocess.run(["open", str(LIBRARY)], check=False)
-        return {"ok": True}
 
 
 class GenreRequest(BaseModel):

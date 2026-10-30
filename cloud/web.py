@@ -2,9 +2,8 @@
 
     helper/.venv/bin/modal deploy cloud/web.py
 
-It runs server.py in cloud mode (MYDJ_CLOUD=1): the R2 bucket is the library and the heavy
-work goes to mydj-worker. YouTube downloads go out through the home network over Tailscale,
-as cloud/phase0.py proved. Every request needs the key in the Modal secret "mydj-web"
+It runs server.py with the R2 bucket as the library, and the heavy work goes to mydj-worker.
+YouTube downloads go out through the home network over Tailscale, as cloud/phase0.py proved. Every request needs the key in the Modal secret "mydj-web"
 (MYDJ_KEY); open the page once as /?key=... and a cookie carries it from then on.
 Deploy only when nothing is importing: the old and new containers overlap briefly, and both
 would pick up the unfinished songs.
@@ -25,7 +24,7 @@ image = (worker.base
          .run_commands("curl -fsSL https://tailscale.com/install.sh | sh")
          # deno: yt-dlp's JavaScript runtime for YouTube
          .pip_install("fastapi==0.162.0", "python-multipart==0.0.32", "yt-dlp[default]==2026.10.26", "deno==2.9.8")
-         .env({"MYDJ_CLOUD": "1", "YTDLP_PROXY": "socks5h://localhost:1080"})
+         .env({"YTDLP_PROXY": "socks5h://localhost:1080"})
          .add_local_file(Path(__file__).with_name("tailscale-entrypoint.sh"), "/root/entrypoint.sh", copy=True)
          .entrypoint(["/root/entrypoint.sh"])
          .add_local_python_source("server", "analysis", "applemusic", "genre", "spotify", "stages", "storage",

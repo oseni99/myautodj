@@ -1,5 +1,4 @@
-// YouTube search box: shows ranked results and downloads the audio into the
-// songs folder, where the helper picks it up like any other file.
+// YouTube search box: shows ranked results and has the helper download the audio.
 (() => {
   const $ = id => document.getElementById(id);
   let results = [], state = {}, fromLink = false, note = "";

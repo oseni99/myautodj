@@ -15,7 +15,7 @@ BAD = ["../r2.env", "x/../../r2.env", "%2e%2e/r2.env", "x/%2e%2e/%2e%2e/r2.env",
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     root = tmp_path_factory.mktemp("mydj")
-    os.environ.update(MYDJ_DATA=str(root / "data"), MYDJ_LIBRARY=str(root / "library"), R2_BUCKET="")
+    os.environ.update(MYDJ_DATA=str(root / "data"), R2_BUCKET="")
     (root / "r2.env").write_bytes(SECRET)
     (root / "data" / "abc").mkdir(parents=True)
     (root / "data" / "abc" / "drums.flac").write_bytes(b"drum bytes")
@@ -58,10 +58,19 @@ def test_r2_on_redirects_to_the_track_key(server, monkeypatch):
 def test_key_is_required_when_set(server, monkeypatch):
     monkeypatch.setattr(server, "KEY", "k3y")
     c = TestClient(server.app)
-    assert c.get("/api/library").status_code == 401, "no key: refused"
-    assert c.get("/api/library", headers={"X-Mydj-Key": "wrong"}).status_code == 401, "wrong key: refused"
-    assert c.get("/api/library", headers={"X-Mydj-Key": "k3y"}).status_code == 200, "header key: allowed"
+    assert c.get("/api/tracks").status_code == 401, "no key: refused"
+    assert c.get("/api/tracks", headers={"X-Mydj-Key": "wrong"}).status_code == 401, "wrong key: refused"
+    assert c.get("/api/tracks", headers={"X-Mydj-Key": "k3y"}).status_code == 200, "header key: allowed"
     r = c.get("/?key=k3y", follow_redirects=False)
     assert r.status_code == 303 and "httponly" in r.headers["set-cookie"].lower() and "secure" in r.headers["set-cookie"].lower(), \
         "the key link sets a secure, HttpOnly cookie"
-    assert TestClient(server.app, cookies={"mydj_key": "k3y"}).get("/api/library").status_code == 200, "cookie key: allowed"
+    assert TestClient(server.app, cookies={"mydj_key": "k3y"}).get("/api/tracks").status_code == 200, "cookie key: allowed"
+
+
+def test_a_dropped_song_is_imported_once(server, monkeypatch):
+    monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))  # no analysis
+    c = TestClient(server.app)
+    ids = [c.post("/api/tracks", files={"file": ("Song.MP3", b"same bytes")}).json()["id"] for _ in range(2)]
+    assert ids[0] == ids[1], "the same file dropped twice should be one song"
+    listed = [t for t in c.get("/api/tracks").json() if t["id"] == ids[0]]
+    assert len(listed) == 1 and listed[0]["file"] == "original.mp3", f"it should be listed once, got {listed}"
