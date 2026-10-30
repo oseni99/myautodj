@@ -1,0 +1,385 @@
+{
+ "split": {
+  "T4": [
+   {
+    "song": "806ea4d32b53",
+    "wall": 30.12,
+    "stem_time": 12.1,
+    "stem_seconds": 270.0
+   },
+   {
+    "song": "e3c3ade3c23f",
+    "wall": 15.72,
+    "stem_time": 9.0,
+    "stem_seconds": 243.0
+   },
+   {
+    "song": "99c843a2c503",
+    "wall": 14.93,
+    "stem_time": 8.5,
+    "stem_seconds": 227.3
+   },
+   {
+    "song": "806ea4d32b53",
+    "wall": 17.79,
+    "stem_time": 10.0,
+    "stem_seconds": 270.0
+   }
+  ],
+  "L4": [
+   {
+    "song": "806ea4d32b53",
+    "error": "no GPU within 10 minutes"
+   }
+  ]
+ },
+ "analyse": [
+  {
+   "song": "806ea4d32b53",
+   "wall": 26.12,
+   "analysis_time": 18.3
+  },
+  {
+   "song": "e3c3ade3c23f",
+   "wall": 11.98,
+   "analysis_time": 11.4
+  },
+  {
+   "song": "99c843a2c503",
+   "wall": 11.59,
+   "analysis_time": 10.6
+  },
+  {
+   "song": "806ea4d32b53",
+   "wall": 14.32,
+   "analysis_time": 14.2
+  }
+ ],
+ "finish": [
+  {
+   "song": "806ea4d32b53",
+   "wall": 51.08
+  },
+  {
+   "song": "e3c3ade3c23f",
+   "wall": 12.45
+  },
+  {
+   "song": "99c843a2c503",
+   "wall": 11.02
+  },
+  {
+   "song": "806ea4d32b53",
+   "wall": 8.28
+  }
+ ],
+ "render": [
+  {
+   "song": "806ea4d32b53",
+   "wall": 27.9,
+   "map_points": 648,
+   "out_seconds": 162.5071
+  },
+  {
+   "song": "806ea4d32b53",
+   "wall": 41.03,
+   "map_points": 648,
+   "out_seconds": 162.9864
+  }
+ ],
+ "stems": {
+  "T4": {
+   "806ea4d32b53": {
+    "cloud": {
+     "drums": {
+      "seconds": 270.0,
+      "rms_db": -26.026
+     },
+     "bass": {
+      "seconds": 270.0,
+      "rms_db": -8.18
+     },
+     "other": {
+      "seconds": 270.0,
+      "rms_db": -24.072
+     },
+     "vocals": {
+      "seconds": 270.0,
+      "rms_db": -18.324
+     }
+    },
+    "mac": {
+     "drums": {
+      "seconds": 270.0,
+      "rms_db": -26.032
+     },
+     "bass": {
+      "seconds": 270.0,
+      "rms_db": -8.18
+     },
+     "other": {
+      "seconds": 270.0,
+      "rms_db": -24.086
+     },
+     "vocals": {
+      "seconds": 270.0,
+      "rms_db": -18.319
+     }
+    }
+   },
+   "e3c3ade3c23f": {
+    "cloud": {
+     "drums": {
+      "seconds": 242.994,
+      "rms_db": -18.361
+     },
+     "bass": {
+      "seconds": 242.994,
+      "rms_db": -15.694
+     },
+     "other": {
+      "seconds": 242.994,
+      "rms_db": -18.286
+     },
+     "vocals": {
+      "seconds": 242.994,
+      "rms_db": -14.654
+     }
+    },
+    "mac": {
+     "drums": {
+      "seconds": 242.994,
+      "rms_db": -18.359
+     },
+     "bass": {
+      "seconds": 242.994,
+      "rms_db": -15.682
+     },
+     "other": {
+      "seconds": 242.994,
+      "rms_db": -18.29
+     },
+     "vocals": {
+      "seconds": 242.994,
+      "rms_db": -14.667
+     }
+    }
+   },
+   "99c843a2c503": {
+    "cloud": {
+     "drums": {
+      "seconds": 227.254,
+      "rms_db": -16.687
+     },
+     "bass": {
+      "seconds": 227.254,
+      "rms_db": -21.063
+     },
+     "other": {
+      "seconds": 227.254,
+      "rms_db": -22.558
+     },
+     "vocals": {
+      "seconds": 227.254,
+      "rms_db": -14.885
+     }
+    },
+    "mac": {
+     "drums": {
+      "seconds": 227.254,
+      "rms_db": -16.66
+     },
+     "bass": {
+      "seconds": 227.254,
+      "rms_db": -21.036
+     },
+     "other": {
+      "seconds": 227.254,
+      "rms_db": -22.648
+     },
+     "vocals": {
+      "seconds": 227.254,
+      "rms_db": -14.89
+     }
+    }
+   }
+  }
+ },
+ "compare": {
+  "806ea4d32b53": {
+   "bpm": [
+    101.0,
+    101.0
+   ],
+   "key": [
+    "B minor",
+    "B minor"
+   ],
+   "camelot": [
+    "10A",
+    "10A"
+   ],
+   "duration": [
+    274.19,
+    274.19
+   ],
+   "lufs": [
+    -9.1,
+    -9.1
+   ],
+   "beats": [
+    462,
+    462
+   ],
+   "first_beat": [
+    0.01,
+    0.01
+   ],
+   "phrases": [
+    15,
+    15
+   ],
+   "exit": [
+    {
+     "time": 152.09,
+     "reason": "after a hook, before the next vocal line"
+    },
+    {
+     "time": 152.09,
+     "reason": "after a hook, before the next vocal line"
+    }
+   ],
+   "genre": [
+    "hiphop",
+    "hiphop"
+   ],
+   "hits": [
+    [
+     "high",
+     "mid"
+    ],
+    [
+     "high",
+     "mid"
+    ]
+   ]
+  },
+  "e3c3ade3c23f": {
+   "bpm": [
+    108.0,
+    108.0
+   ],
+   "key": [
+    "C major",
+    "C major"
+   ],
+   "camelot": [
+    "8B",
+    "8B"
+   ],
+   "duration": [
+    242.99,
+    242.99
+   ],
+   "lufs": [
+    -6.9,
+    -6.9
+   ],
+   "beats": [
+    437,
+    437
+   ],
+   "first_beat": [
+    0.306,
+    0.306
+   ],
+   "phrases": [
+    14,
+    14
+   ],
+   "exit": [
+    {
+     "time": 178.08,
+     "reason": "after a hook, before the next vocal line"
+    },
+    {
+     "time": 178.08,
+     "reason": "after a hook, before the next vocal line"
+    }
+   ],
+   "genre": [
+    "pop",
+    "pop"
+   ],
+   "hits": [
+    [
+     "high",
+     "mid"
+    ],
+    [
+     "high",
+     "mid"
+    ]
+   ]
+  },
+  "99c843a2c503": {
+   "bpm": [
+    107.0,
+    107.0
+   ],
+   "key": [
+    "A major",
+    "A major"
+   ],
+   "camelot": [
+    "11B",
+    "11B"
+   ],
+   "duration": [
+    227.25,
+    227.25
+   ],
+   "lufs": [
+    -8.2,
+    -8.2
+   ],
+   "beats": [
+    406,
+    406
+   ],
+   "first_beat": [
+    0.097,
+    0.097
+   ],
+   "phrases": [
+    13,
+    13
+   ],
+   "exit": [
+    {
+     "time": null,
+     "reason": "song is under the cap; mix at its outro"
+    },
+    {
+     "time": null,
+     "reason": "song is under the cap; mix at its outro"
+    }
+   ],
+   "genre": [
+    "afrobeats",
+    "afrobeats"
+   ],
+   "hits": [
+    [
+     "high",
+     "mid"
+    ],
+    [
+     "high",
+     "mid"
+    ]
+   ]
+  }
+ },
+ "left_in_bucket": []
+}

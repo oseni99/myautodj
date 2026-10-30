@@ -1,0 +1,70 @@
+"""Phase 2 of docs/cloud-plan.md: the heavy work of preparing a song, on Modal.
+
+    helper/.venv/bin/modal deploy cloud/worker.py
+    helper/.venv/bin/modal run cloud/bench_worker.py   # timings, cost and a check against the Mac
+
+Each function pulls its inputs from R2, uploads every output to R2 before it returns
+(containers are thrown away), and returns the fields the helper writes into meta.json.
+The helper's own modules do the work (helper/stages.py, analysis.py, stretch.py), so
+results match the Mac. R2 keys come from the Modal secret "r2".
+"""
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import modal
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "helper"))  # so the helper's modules can be added to the image
+
+# The Mac's versions, so the analysis and stems come out the same.
+image = (modal.Image.debian_slim(python_version="3.11")
+         .apt_install("ffmpeg", "rubberband-cli", "git")
+         .pip_install("torch==2.14.1", "torchaudio==2.11.0", "demucs==4.1.0", "essentia==2.1b6.dev1389",
+                      "librosa==0.11.0", "soundfile==0.14.0", "numpy==2.4.6", "boto3", "python-dotenv",
+                      "beat-this @ git+https://github.com/CPJKU/beat_this.git@b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c")
+         .run_commands("python -c 'from demucs import pretrained; pretrained.get_model(\"htdemucs\")'",
+                       "python -c 'from beat_this.inference import Audio2Beats; Audio2Beats(\"final0\", device=\"cpu\")'")
+         .env({"MYDJ_DATA": "/tmp/mydj"})
+         .add_local_python_source("analysis", "genre", "stages", "storage", "stretch"))
+app = modal.App("mydj-worker", image=image, secrets=[modal.Secret.from_name("r2")])
+CPU = dict(cpu=4, memory=4096, timeout=600)
+
+
+@app.function(gpu="T4", **CPU)
+def split(tid: str, file: str) -> dict:
+    """Stems for one song. Another GPU: split.with_options(gpu="L4"). An L4 splits twice as fast
+    for about the same cost per song, but often wasn't available (cloud/bench-results.json)."""
+    import stages
+    import storage
+    result = stages.separate(tid, storage.ensure(storage.DATA / tid / file))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda s: storage.put(storage.DATA / tid / f"{s}.flac"), result["stems"]))
+    return result
+
+
+@app.function(**CPU)
+def analyse(tid: str, file: str, genre_lookup: list | None = None) -> dict:
+    """The quick analysis that plans the song into a set."""
+    import analysis
+    import storage
+    path = str(storage.ensure(storage.DATA / tid / file))
+    t0 = time.time()
+    result = analysis.analyse(path)
+    analysis.add_plan_features(result, path, genre_lookup)
+    return {"analysis": result, "analysis_time": round(time.time() - t0, 1)}
+
+
+@app.function(**CPU)
+def finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None) -> dict:
+    """The full analysis, from the quick one and the stems."""
+    import stages
+    return {"analysis": stages.finish(tid, file, analysis, genre_lookup)}
+
+
+@app.function(**CPU)
+def render(tid: str, start: float, end: float, curve: list) -> dict:
+    """Key-locked stems along a tempo curve, as stretch.render returns them."""
+    import storage
+    import stretch
+    return stretch.render(storage.DATA / tid, f"/data/{tid}", start, end, curve)
