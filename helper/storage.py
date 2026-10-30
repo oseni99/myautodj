@@ -140,7 +140,8 @@ def delete(tid: str, original: Path) -> None:
     with _sending:
         if original.exists():  # its queued upload was just dropped
             sync(original)
-        _s3.copy_object(Bucket=BUCKET, Key=f"trash/{tid}/{original.name}", CopySource={"Bucket": BUCKET, "Key": key(original)})
+        if _size(original) is not None:  # an original that never reached the bucket has no copy to keep
+            _s3.copy_object(Bucket=BUCKET, Key=f"trash/{tid}/{original.name}", CopySource={"Bucket": BUCKET, "Key": key(original)})
         for prefix in (f"tracks/{tid}/", f"renders/{tid}/"):
             for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
                 if page.get("Contents"):

@@ -106,3 +106,11 @@ def test_a_direct_upload_takes_the_file_off_the_queue(storage, monkeypatch):
     storage.put(a)
     assert sent == ["tracks/a/original.opus"] and list(storage._pending) == [meta], \
         "the file just sent shouldn't be uploaded again; other queued files stay"
+
+
+def test_a_song_whose_original_never_reached_the_bucket_still_deletes(storage, monkeypatch):
+    s3 = FakeS3({"tracks/a/meta.json": 10})
+    monkeypatch.setattr(storage, "_s3", raising=False, value=s3)
+    storage.delete("a", storage.DATA / "a" / "original.mp3")  # not cached, not in the bucket
+    assert s3.deleted == ["tracks/a/meta.json"] and not any(k.startswith("trash/") for k in s3.objects), \
+        "the delete should finish without a trash copy"
