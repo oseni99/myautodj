@@ -17,16 +17,16 @@ import modal
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "helper"))  # so the helper's modules can be added to the image
 
-# The Mac's versions, so the analysis and stems come out the same.
-image = (modal.Image.debian_slim(python_version="3.11")
+# The Mac's versions, so the analysis and stems come out the same. cloud/web.py builds on `base`.
+base = (modal.Image.debian_slim(python_version="3.11")
          .apt_install("ffmpeg", "rubberband-cli", "git")
          .pip_install("torch==2.14.1", "torchaudio==2.11.0", "demucs==4.1.0", "essentia==2.1b6.dev1389",
                       "librosa==0.11.0", "soundfile==0.14.0", "numpy==2.4.6", "boto3", "python-dotenv",
                       "beat-this @ git+https://github.com/CPJKU/beat_this.git@b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c")
          .run_commands("python -c 'from demucs import pretrained; pretrained.get_model(\"htdemucs\")'",
                        "python -c 'from beat_this.inference import Audio2Beats; Audio2Beats(\"final0\", device=\"cpu\")'")
-         .env({"MYDJ_DATA": "/tmp/mydj"})
-         .add_local_python_source("analysis", "genre", "stages", "storage", "stretch"))
+         .env({"MYDJ_DATA": "/tmp/mydj"}))
+image = base.add_local_python_source("analysis", "genre", "stages", "storage", "stretch")
 app = modal.App("mydj-worker", image=image, secrets=[modal.Secret.from_name("r2")])
 CPU = dict(cpu=4, memory=4096, timeout=600)
 
