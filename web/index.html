@@ -48,6 +48,7 @@ Each song is analysed, then split into stems (first 4.5 minutes), one song at a 
   <button id="mixPause" disabled>⏸ Pause</button>
   <button id="mixSkip" disabled>Skip to just before the next mix</button>
   <button id="mixStop" disabled>Stop</button>
+  &nbsp; <button id="clearSet" title="Untick every song">Clear set</button>
   &nbsp; <label>Set shape <select id="shape"></select></label>
   &nbsp; <label>Transition <select id="transition"><option value="dj">DJ blend (grooves overlap, bass swaps on bar 9)</option><option value="swap">Stem swap (groove switches on bar 9)</option></select></label>
   &nbsp; <label>Big jumps <select id="bigJump"><option value="auto">Auto (bridge when it fits, else echo-out)</option><option value="echo">Always echo-out</option><option value="bridge">Always beat bridge</option></select></label>
@@ -172,6 +173,7 @@ const inMix = t => {
   return !excluded.has(t.id);
 };
 const savePicks = () => { try { localStorage.setItem("picked", JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
+document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); savePicks(); refresh(); };
 setInterval(refresh, 2000);
 refresh();
 fetch(API + "/api/library").then(r => r.json()).then(l => document.getElementById("libPath").textContent = l.path.replace(/^\/Users\/[^/]+/, "~"));
