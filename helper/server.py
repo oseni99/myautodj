@@ -280,10 +280,12 @@ def list_tracks():
 
 # ---------- YouTube ----------
 downloads: dict[str, dict] = {}  # video id -> progress shown on the page
+_downloader = ThreadPoolExecutor(2)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
 def _download(vid: str) -> None:
     state = downloads[vid]
+    state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
         path = youtube.download(vid, LIBRARY, lambda f: state.update(status="downloading", progress=round(f, 3)))
@@ -316,10 +318,10 @@ class DownloadRequest(BaseModel):
 
 @app.post("/api/youtube/download")
 def youtube_download(req: DownloadRequest):
-    if downloads.get(req.id, {}).get("status") in ("finding", "downloading", "saving"):
+    if downloads.get(req.id, {}).get("status") in ("queued", "finding", "downloading", "saving"):
         return downloads[req.id]
-    downloads[req.id] = {"id": req.id, "title": req.title, "status": "finding", "progress": 0.0}  # finding the video's streams takes most of the wait
-    threading.Thread(target=_download, args=(req.id,), daemon=True).start()
+    downloads[req.id] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0}
+    _downloader.submit(_download, req.id)
     return downloads[req.id]
 
 

@@ -47,10 +47,13 @@ def _rank(entry: dict, query: str) -> tuple[int, list[str]]:
 
 
 def search(query: str, limit: int = 10) -> list[dict]:
-    with YoutubeDL({**_BASE, "skip_download": True, "extract_flat": "in_playlist"}) as y:
-        info = y.extract_info(f"ytsearch{limit}:{query}", download=False)
+    """Ranked search results, or every song of a pasted playlist/video link in its own order."""
+    link = query.startswith("http")
+    opts = {**_BASE, "skip_download": True, "extract_flat": "in_playlist", "playlistend": 200}
+    with YoutubeDL(opts) as y:
+        info = y.extract_info(query if link else f"ytsearch{limit}:{query}", download=False)
     results = []
-    for i, e in enumerate(info.get("entries") or []):
+    for i, e in enumerate(info.get("entries") or ([info] if link else [])):
         if not e.get("id"):
             continue
         score, labels = _rank(e, query)
@@ -60,7 +63,7 @@ def search(query: str, limit: int = 10) -> list[dict]:
             "url": f"https://www.youtube.com/watch?v={e['id']}",
             "labels": labels, "score": score - i,  # YouTube's own order breaks ties
         })
-    return sorted(results, key=lambda r: -r["score"])
+    return results if link else sorted(results, key=lambda r: -r["score"])
 
 
 def _clean(s: str) -> str:

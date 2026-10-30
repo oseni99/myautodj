@@ -2,7 +2,7 @@
 // songs folder, where the helper picks it up like any other file.
 (() => {
   const $ = id => document.getElementById(id);
-  let results = [], state = {};
+  let results = [], state = {}, fromLink = false;
 
   $("ytForm").onsubmit = async e => {
     e.preventDefault();
@@ -11,6 +11,7 @@
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
       results = await (await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`)).json();
+      fromLink = q.startsWith("http");
       render();
     } catch {
       $("ytResults").innerHTML = "<p class=err>Search failed. Is the helper running?</p>";
@@ -20,6 +21,7 @@
   function button(r) {
     const s = state[r.id];
     if (r.in_library || s?.status === "done") return `<button disabled>In library</button>`;
+    if (s?.status === "queued") return `<button disabled>Queued</button>`;
     if (s?.status === "finding") return `<button disabled>Finding audio…</button>`;
     if (s?.status === "downloading") return `<button disabled>Downloading ${Math.round(s.progress * 100)}%</button>`;
     if (s?.status === "saving") return `<button disabled>Saving…</button>`;
@@ -28,7 +30,9 @@
 
   function render() {
     if (!results.length) { $("ytResults").innerHTML = "<p class=muted>No results.</p>"; return; }
-    $("ytResults").innerHTML = "<table>" + results.map(r => {
+    const addable = results.filter(r => !r.in_library && (!state[r.id] || state[r.id].status === "error"));
+    const addAll = fromLink && addable.length ? `<p><button id="ytAddAll">Add all (${addable.length})</button></p>` : "";
+    $("ytResults").innerHTML = addAll + "<table>" + results.map(r => {
       const good = r.labels.some(l => l.startsWith("official audio"));
       const warn = r.labels.filter(l => !l.startsWith("official audio"));
       const s = state[r.id];
@@ -42,6 +46,7 @@
         </td></tr>`;
     }).join("") + "</table>";
     for (const b of $("ytResults").querySelectorAll("button[data-add]")) b.onclick = () => add(b.dataset.add);
+    if (addAll) $("ytAddAll").onclick = () => addable.forEach(r => add(r.id));
   }
 
   async function add(id) {
@@ -55,7 +60,7 @@
 
   // Follow download progress while anything is in flight.
   setInterval(async () => {
-    if (!Object.values(state).some(s => ["finding", "downloading", "saving"].includes(s.status))) return;
+    if (!Object.values(state).some(s => ["queued", "finding", "downloading", "saving"].includes(s.status))) return;
     for (const s of await (await fetch("/api/youtube/downloads")).json()) state[s.id] = s;
     render();
   }, 1000);
