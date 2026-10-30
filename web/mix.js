@@ -488,12 +488,13 @@
   // How a jump too big to blend is crossed. Auto bridges between two steady grooves
   // into any genre with a kit (hip-hop and R&B bridges bring their 808 from the
   // bass stem); otherwise it echoes out. The bridge plays at the next song's own
-  // tempo, so the size of the jump doesn't matter.
+  // tempo, so the size of the jump doesn't matter. A song with no drums of its own
+  // (a piano ballad's drum stem is near silence) has nothing to bridge with.
   window.bigJumpStyle = (a, b) => {
     const choice = $("bigJump").value;
     if (choice !== "auto") return choice;
     const steady = a.analysis.groove !== false && b.analysis.groove !== false;
-    return steady && genreOf(b) !== "other" ? "bridge" : "echo";
+    return steady && genreOf(b) !== "other" && (b.analysis.drums_db ?? 0) > -40 ? "bridge" : "echo";
   };
 
   const ticked = () => tracks.filter(t => t.status === "ready" && t.analysis?.genre_guess && !excluded.has(t.id));
