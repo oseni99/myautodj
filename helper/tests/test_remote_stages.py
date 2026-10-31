@@ -32,6 +32,43 @@ class FakeModal:
         return type("F", (), {"remote": lambda _, *a: self.calls.append(name) or results[name]})()
 
 
+@pytest.mark.parametrize("upload_fails", [False, True])
+def test_restart_uploads_original_before_remote_analysis_even_without_a_pending_upload(server, monkeypatch, upload_fails):
+    tid = f"restart-before-upload-scan-{upload_fails}"
+    original = server.DATA / tid / "song.opus"
+    original.parent.mkdir()
+    original.write_bytes(b"cached original")
+    server._write_meta(tid, {"id": tid, "file": original.name, "title": "Song", "status": "queued",
+                             "genre_lookup": ["afrobeats"]})
+    assert not server.storage.uploading(original)
+    bucket, analysed = {}, []
+    monkeypatch.setattr(server, "REMOTE", True)
+    monkeypatch.setattr(server.storage, "ON", True)
+    monkeypatch.setattr(server.storage, "_size", lambda path: None)
+    monkeypatch.setattr(server.storage, "put_later", lambda *args, **kwargs: None)
+    monkeypatch.setattr(server, "_advance", lambda *args, **kwargs: None)
+
+    def put(path):
+        if upload_fails:
+            raise OSError("upload failed")
+        bucket[server.storage.key(path)] = path.read_bytes()
+
+    def analyse(*args):
+        assert bucket[f"tracks/{tid}/song.opus"] == b"cached original"
+        analysed.append(tid)
+        return {"analysis": {}}
+
+    monkeypatch.setattr(server.storage, "put", put)
+    monkeypatch.setattr(server, "_cloud", lambda name: SimpleNamespace(remote=analyse))
+    if upload_fails:
+        with pytest.raises(OSError, match="upload failed"):
+            server._analyse(tid)
+        assert not analysed
+    else:
+        server._analyse(tid)
+        assert analysed == [tid]
+
+
 def test_a_song_goes_from_queued_to_ready_on_modal_alone(server, monkeypatch):
     fake = FakeModal()
     monkeypatch.setattr(server, "REMOTE", True)

@@ -108,3 +108,83 @@ for (const jam of ['', 'shared']) {
     });
   }
 }
+
+function recovery() {
+  const l = library(), posts = [];
+  l.run('delete dl[dlKey("video", "")];');
+  Object.assign(l.world, {
+    API: '', tracks: [], loadTracks: async () => true,
+    showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {}, offerResume() {},
+    addIncoming() {},
+    fetch: async () => ({ json: async () => [] }),
+    post: async (_, body) => { posts.push(body); return { ok: true, json: async () => ({ ...body, status: 'queued' }) }; },
+  });
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
+  return { ...l, posts };
+}
+
+test('a download forgotten after restart is resubmitted', async () => {
+  const l = recovery();
+  l.run('dl[dlKey("video", "")] = { id: "video", status: "downloading", jam: "" };');
+  await l.world.refresh();
+  assert.equal(l.posts.length, 1);
+  assert.equal(l.run('dl[dlKey("video", "")].status'), 'queued');
+});
+
+for (const status of ['error', 'done']) {
+  test(`recovery preserves a download marked ${status}`, async () => {
+    const l = recovery();
+    l.run(`dl[dlKey("video", "")] = { id: "video", status: "${status}", jam: "" };`);
+    await l.world.refresh();
+    assert.equal(l.posts.length, 0);
+    assert.equal(l.run('dl[dlKey("video", "")].status'), status);
+  });
+}
+
+test('recovery does not repeat an Add whose request is still in flight', async () => {
+  const l = recovery();
+  let finish;
+  l.world.post = (_, body) => {
+    l.posts.push(body);
+    return new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({ ...body, status: 'queued' }) }); });
+  };
+  const adding = l.run('addFromYouTube([{id: "video"}], "")');
+  const polling = l.world.refresh();
+  await new Promise(setImmediate);
+  assert.equal(l.posts.length, 1);
+  finish();
+  await Promise.all([adding, polling]);
+});
+
+test('an old progress response does not repeat an Add completed while polling', async () => {
+  const l = recovery();
+  l.run('delete dl[dlKey("video", "")];');
+  let finish;
+  l.world.fetch = () => new Promise(resolve => { finish = () => resolve({ json: async () => [] }); });
+  const polling = l.world.refresh();
+  await new Promise(setImmediate);
+  await l.run('addFromYouTube([{id: "video"}], "")');
+  finish();
+  await polling;
+  assert.equal(l.posts.length, 1);
+});
+
+test('concurrent recovery requests resubmit a missing download only once', async () => {
+  const l = recovery();
+  l.run('dl[dlKey("video", "")] = { id: "video", status: "downloading", jam: "" };');
+  await Promise.all([l.world.refresh(), l.world.refresh()]);
+  assert.equal(l.posts.length, 1);
+});
+
+test('failed recovery becomes an explicit error instead of retrying every poll', async () => {
+  const l = recovery();
+  l.world.post = async (_, body) => {
+    l.posts.push(body);
+    return { ok: false, json: async () => ({ detail: 'Try again later' }) };
+  };
+  await l.world.refresh();
+  await l.world.refresh();
+  assert.equal(l.posts.length, 1);
+  assert.equal(l.run('dl[dlKey("video", "")].status'), 'error');
+});

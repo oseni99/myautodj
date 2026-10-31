@@ -10,6 +10,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
@@ -52,10 +53,33 @@ def _rank(entry: dict, query: str) -> tuple[int, list[str]]:
 
 def search(query: str, limit: int = 10) -> list[dict]:
     """Ranked search results, or every song of a pasted playlist/video link in its own order."""
-    link = query.startswith("http")
+    query = query.strip()
+    link = query.lower().startswith("http")
+    target = f"ytsearch{limit}:{query}"
+    if link:
+        message = "Paste a YouTube video or playlist link, or search by artist and song."
+        url = urlsplit(query)
+        if url.scheme not in ("http", "https") or url.netloc.lower() not in (
+                "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"):
+            raise ValueError(message)
+        params = parse_qs(url.query)
+        video = ""
+        if url.netloc.lower() == "youtu.be":
+            video = url.path.removeprefix("/")
+        elif url.path == "/watch":
+            video = params.get("v", [""])[0]
+        elif re.fullmatch(r"/(?:shorts|embed|live)/[^/]+", url.path):
+            video = url.path.split("/")[-1]
+        playlist = params.get("list", [""])[0]
+        if playlist and (url.path in ("/watch", "/playlist") or url.netloc.lower() == "youtu.be") and re.fullmatch(r"[A-Za-z0-9_-]+", playlist):
+            target = f"https://www.youtube.com/playlist?list={playlist}"
+        elif re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+            target = f"https://www.youtube.com/watch?v={video}"
+        else:
+            raise ValueError(message)
     opts = {**_BASE, "skip_download": True, "extract_flat": "in_playlist", "playlistend": 200}
     with YoutubeDL(opts) as y:
-        info = y.extract_info(query if link else f"ytsearch{limit}:{query}", download=False)
+        info = y.extract_info(target, download=False)
     results = []
     for i, e in enumerate(info.get("entries") or ([info] if link else [])):
         if not e.get("id"):

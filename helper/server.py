@@ -232,8 +232,7 @@ def _analyse(tid: str) -> None:
     _update(tid, status="analysing")
     t0 = time.time()
     if REMOTE:
-        if storage.uploading(DATA / tid / meta["file"]):
-            storage.put(DATA / tid / meta["file"])  # the worker reads it from the bucket
+        storage.sync(DATA / tid / meta["file"])  # restart recovery may not have queued its upload yet
         _advance(tid, "planned", **_cloud("analyse").remote(tid, meta["file"], _lookup_now(tid, meta)))
         return
     import analysis  # the Mac only: in the cloud the worker analyses, and the web app stays small
@@ -544,7 +543,10 @@ def youtube_search(q: str, response: Response, request: Request, jam: str = ""):
             raise HTTPException(400, str(e))
         response.headers["X-Import-Note"] = json.dumps(note)  # ASCII-escaped, so header-safe
     else:
-        results = youtube.search(q)
+        try:
+            results = youtube.search(q)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     for r in results:
         r["in_library"] = r["id"] in have
     return results

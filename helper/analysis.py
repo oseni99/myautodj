@@ -31,12 +31,13 @@ def camelot(key: str, scale: str) -> str:
     return "?"
 
 
-def _fold_tempo(bpm: float, beats: np.ndarray):
-    """Halve/double tempo into range, adjusting the beat list to match."""
+def _fold_tempo(bpm: float, beats: np.ndarray, first_bar: float):
+    """Halve/double tempo into range, adjusting the beat list to match. Halving keeps the half of
+    the beats that holds the first bar, so the bars stay on beats."""
     note = None
     while bpm > TEMPO_MAX:
         bpm /= 2
-        beats = beats[::2]
+        beats = beats[int(np.argmin(abs(beats - first_bar))) % 2::2]
         note = "halved (read as double time)"
     while bpm < TEMPO_MIN:
         bpm *= 2
@@ -169,9 +170,9 @@ def analyse(path: str) -> dict:
         tracker = "Essentia (fallback)"
     bpm, beats, downbeats, grid_err = _fit_grid(np.asarray(raw_beats), np.asarray(raw_down), duration)
     raw_bpm = bpm
-    bpm, beats, tempo_note = _fold_tempo(bpm, beats)
-    if tempo_note and tempo_note.startswith("halved"):
-        downbeats = downbeats[::2]
+    bpm, beats, tempo_note = _fold_tempo(bpm, beats, downbeats[0] if len(downbeats) else 0)
+    if tempo_note and len(downbeats):
+        downbeats = np.arange(downbeats[0], duration, 240 / bpm)
     # Grid fit error stands in for confidence. Under ~15 ms means a steady, well-tracked beat.
     confidence = grid_err
 

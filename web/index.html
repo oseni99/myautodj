@@ -477,6 +477,9 @@ async function findOnYouTube() {
 }
 
 async function addFromYouTube(items, jam = window.jamCode ?? "") {
+  items = items.filter(r => dl[dlKey(r.id, jam)]?.status !== "submitting");
+  if (!items.length) return;
+  for (const r of items) dl[dlKey(r.id, jam)] = { id: r.id, jam, status: "submitting" };
   // Songs you add join tonight's set by themselves once they're ready (during a jam, they go to the jam).
   if (!jam) addIncoming(items.map(r => ({ id: r.id, title: r.title })));
   for (const r of items) {
@@ -747,11 +750,13 @@ async function refresh() {
   const destinations = new Set(Object.values(dl).filter(s => !["done", "error"].includes(s.status)).map(s => s.jam ?? ""));
   if (incoming.length) destinations.add("");
   for (const jam of destinations) {
+    const before = { ...dl };
     const list = await (await fetch(API + `/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json();
     for (const s of list) dl[dlKey(s.id, jam)] = s;
     // The app forgets downloads when it restarts; ask again for any that vanished.
-    if (!jam) for (const i of incoming) if (!dl[dlKey(i.id, "")] && !tracks.some(t => t.youtube_id === i.id) && !list.some(s => s.id === i.id))
-      dl[dlKey(i.id, "")] = await (await post("/api/youtube/download", i)).json();
+    if (!jam) await addFromYouTube(incoming.filter(i => dl[dlKey(i.id, "")] === before[dlKey(i.id, "")]
+      && !["submitting", "done", "error"].includes(dl[dlKey(i.id, "")]?.status)
+      && !tracks.some(t => t.youtube_id === i.id) && !list.some(s => s.id === i.id)), "");
   }
   drawLibrary();
   showSetlist();

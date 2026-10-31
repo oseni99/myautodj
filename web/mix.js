@@ -485,6 +485,7 @@
     }
     if (!running || A !== current) return;
     if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
+    if (ctx.currentTime >= timeAt(A, A.s.exit)) return endOfSet(A);
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
     next = planMix(A, Bs, clip, drums);
     decks.push(next.B);

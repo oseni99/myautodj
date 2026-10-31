@@ -20,3 +20,30 @@ for (const status of ['removed', 'downloading', 'error', 'submitting']) {
     assert.equal(vm.runInContext('added("video")', world), ['downloading', 'submitting'].includes(status));
   });
 }
+
+for (const outcome of ['http', 'network', 'ended', 'accepted']) {
+  test(`guest library Add handles ${outcome}`, async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'jam.html'), 'utf8');
+    const element = {}, button = { dataset: { lib: 'track' } }, messages = [];
+    let ended = 0, refreshed = 0;
+    const world = {
+      $: () => element, code: 'shared', state: { host: 'Ada' }, jamName: String,
+      toast: message => messages.push(message), ended: () => ended++, refresh: () => refreshed++,
+      post: async () => {
+        if (outcome === 'network') throw new Error('offline');
+        return { ok: outcome === 'accepted', status: outcome === 'accepted' ? 200 : 404,
+          json: async () => ({ detail: outcome === 'ended' ? 'This jam has ended.' : 'Not Found' }) };
+      },
+    };
+    vm.createContext(world);
+    vm.runInContext(source.slice(source.indexOf('$("library").onclick'), source.indexOf('// Not while the tab is hidden')), world);
+    await element.onclick({ target: { closest: () => button } });
+    assert.equal(messages.some(message => message.startsWith('Added')), outcome === 'accepted');
+    assert.equal(ended, outcome === 'ended' ? 1 : 0);
+    assert.equal(refreshed, outcome === 'accepted' ? 1 : 0);
+    if (outcome === 'http' || outcome === 'network') {
+      assert.equal(button.disabled, false);
+      assert.equal(messages.length, 1);
+    }
+  });
+}

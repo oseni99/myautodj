@@ -315,3 +315,30 @@ test('a resumed song that never gets ready moves forward without replaying earli
   await settle();
   assert.equal(p.world.mixState().current.t.id, 'c');
 });
+
+for (const afterEnd of [false, true]) {
+  test(`a next song loaded ${afterEnd ? 'after the song ends' : 'after the transition deadline'} starts on a fresh clock`, async () => {
+    const p = player([song('a'), song('b')]), fetch = p.world.fetch;
+    let release;
+    const loaded = new Promise(resolve => { release = resolve; });
+    p.world.fetch = async url => { if (url.startsWith('/data/b/')) await loaded; return fetch(url); };
+    p.element('mixPlay').onclick();
+    await settle();
+    const a = p.world.mixState(), end = a.timeAt(a.current, a.current.s.end);
+    p.ctx.currentTime = afterEnd ? end + 1 : a.timeAt(a.current, a.current.s.exit) + 1;
+    release();
+    await settle();
+    assert.equal(p.world.mixState().next, null, 'a missed transition is not scheduled in the past');
+    assert.equal(p.world.mixState().current.t.id, 'a', 'the current song can finish');
+    p.ctx.currentTime = Math.max(p.ctx.currentTime, end + .01);
+    p.tick(50);
+    await settle();
+    const b = p.world.mixState();
+    assert.equal(b.current.t.id, 'b');
+    assert(b.current.when >= p.ctx.currentTime, 'the next song starts on the current audio clock');
+    assert.equal(b.current.srcs[0].started[1], b.current.bufOffset);
+    assert.equal(b.posAt(b.current, b.current.when), b.current.s.entry);
+    p.tick(50);
+    assert.equal(p.world.mixState().current, b.current, 'the song starts only once');
+  });
+}

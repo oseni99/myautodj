@@ -208,11 +208,15 @@ $("library").onclick = async e => {
   const b = e.target.closest("button[data-lib]");
   if (!b) return;
   b.disabled = true;
-  const r = await post(`/api/jams/${code}/songs`, { id: b.dataset.lib });
-  const body = await r.json().catch(() => ({}));
-  if (r.status === 404 && body.detail === "This jam has ended.") return ended();
-  toast(body.already ? `Already in ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
-  refresh();
+  try {
+    const r = await post(`/api/jams/${code}/songs`, { id: b.dataset.lib });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 404 && body.detail === "This jam has ended.") return ended();
+    if (!r.ok) throw new Error(body.detail ?? "Couldn't add this song. Try again.");
+    toast(body.already ? `Already in ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
+    refresh();
+  } catch (e) { toast(e.message || "Couldn't add this song. Try again."); }
+  finally { b.disabled = false; }
 };
 
 // Not while the tab is hidden: each request keeps the cloud app running.
