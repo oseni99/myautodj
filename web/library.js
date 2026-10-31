@@ -64,8 +64,14 @@ async function loadTracks() {
 // While you host a jam, the set is the jam's songs (mix.js reads window.jamSongs) and YouTube
 // adds go to the jam (window.jamCode). Signed in only: guests need accounts.
 async function loadJam() {
-  const r = await fetch(API + "/api/jams/mine");
-  const jam = window.jam = r.ok ? await r.json() : null;  // refused (no sign-in, e.g. locally): no jam
+  let jam;
+  try {
+    const r = await fetch(API + "/api/jams/mine");
+    if (r.status === 401 || r.status === 403) { location.replace("/login"); return; }
+    if (!r.ok) return;
+    jam = await r.json();
+  } catch { return; }
+  window.jam = jam;
   window.jamCode = jam?.code;
   window.jamSongs = jam?.tracks ?? null;
   window.jamBy = new Map(jam?.songs.map(s => [s.id, s.by]) ?? []);  // who added each song

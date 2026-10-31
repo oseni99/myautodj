@@ -61,11 +61,26 @@ OPEN = {"/login", "/api/login", "/api/signup", "/api/logout",
         "/web/app.css", "/web/icon-512.png", "/web/apple-touch-icon.png"}  # the sign-in page's look
 
 
+def _save_state(path: Path, state: dict) -> None:
+    previous = path.read_bytes() if path.exists() else None
+    tmp = path.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(state))
+        tmp.replace(path)
+        storage.put(path)
+    except Exception:
+        state.clear()
+        state.update(json.loads(previous) if previous is not None else {})
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            tmp.write_bytes(previous)
+            tmp.replace(path)
+        raise
+
+
 def _save_users() -> None:
-    tmp = USERS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_users))
-    tmp.replace(USERS)
-    storage.put(USERS)  # now, not later: the container can stop before a queued upload goes
+    _save_state(USERS, _users)  # synchronous: the container may stop before a queued upload
 
 
 # One phone plays the mix; friends who opened its link add songs. jams.json:
@@ -85,10 +100,7 @@ _trash_when_done: set[str] = set()
 
 
 def _save_jams() -> None:
-    tmp = JAMS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_jams))
-    tmp.replace(JAMS)
-    storage.put(JAMS)  # now, not later, as with users.json
+    _save_state(JAMS, _jams)
 
 
 def _hash(password: str, salt: bytes) -> str:
@@ -190,6 +202,7 @@ def _cloud(name: str):
 
 _WAKE_ARGS = {"render": ("", 0, 0, []), "analyse": ("", ""), "split_and_finish": ("", "", {})}
 _woken: dict[str, float] = {}
+_woken_lock = threading.Lock()
 
 
 def _wake(*names: str) -> None:
@@ -198,9 +211,10 @@ def _wake(*names: str) -> None:
     if not REMOTE:
         return
     now = time.time()
-    due = [n for n in names if now - _woken.get(n, 0) > 60]
-    for n in due:
-        _woken[n] = now
+    with _woken_lock:
+        due = [n for n in names if now - _woken.get(n, 0) > 60]
+        for n in due:
+            _woken[n] = now
     if due:
         threading.Thread(target=lambda: [_cloud(n).spawn(*_WAKE_ARGS[n]) for n in due], daemon=True).start()
 

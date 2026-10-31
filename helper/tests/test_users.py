@@ -23,6 +23,7 @@ def deleted(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "KEY", "k3y")
     monkeypatch.setattr(server, "INVITE", "come in")
     monkeypatch.setattr(server, "_users", {})
+    monkeypatch.setattr(server, "USERS", tmp_path / "users.json")
     monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)  # the Mac's Trash, without touching the real one
     (tmp_path / ".Trash").mkdir()

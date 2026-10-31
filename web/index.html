@@ -720,9 +720,12 @@ $("jamEnd").onclick = async () => {
     endAsked = true; $("jamEnd").textContent = "Tap to end"; $("jamEnd").classList.add("danger");
     return setTimeout(() => { endAsked = false; $("jamEnd").textContent = "End jam"; $("jamEnd").classList.remove("danger"); }, 3000);
   }
-  await fetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
-  toast("Jam ended. Songs added only for it are gone; everyone's library songs stay.");
-  refresh();
+  try {
+    const r = await fetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
+    if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't end the jam. Try again.");
+    toast("Jam ended. Songs added only for it are gone; everyone's library songs stay.");
+    refresh();
+  } catch { toast("Couldn't reach mydj. Check your connection and try again."); }
 };
 $("jamShare").onclick = async () => {
   const url = `${location.origin}/jam/${window.jamCode}`;
