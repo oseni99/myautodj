@@ -385,9 +385,10 @@
 
   // ---------- driver ----------
   const EARLY_LEAD = 90;  // a cold render on the cloud takes ~50 s, so this keeps a margin
+  let nextTrouble = "";  // why the next song isn't lined up, shown in place of "preparing next song…"
   async function startMix(idx, pos) {
     stopMix();
-    running = true; currentIdx = idx;
+    running = true; currentIdx = idx; nextTrouble = "";
     const id = ++startId; // a newer start (Skip while loading) supersedes this one
     const s = plan[idx], from = Math.max(s.entry, pos ?? s.entry);
     const failed = e => {
@@ -417,9 +418,18 @@
     const A = current, Bs = plan[currentIdx + 1];
     next = null;
     if (isLast(currentIdx)) return;
-    const clip = await loadClip(Bs);
-    const drums = A.s.style === "reset" && bigJumpStyle(A.t, Bs.t) === "bridge" ? await loadBridge(Bs, clip) : null;
-    if (drums) await loadHits(Bs.t); // the bridge's kit layer plays the song's own hits
+    let clip, drums;
+    try {
+      clip = await loadClip(Bs);
+      drums = A.s.style === "reset" && bigJumpStyle(A.t, Bs.t) === "bridge" ? await loadBridge(Bs, clip) : null;
+      if (drums) await loadHits(Bs.t); // the bridge's kit layer plays the song's own hits
+    } catch (e) {
+      if (!running || A !== current) return;
+      // This song plays on; the next one is asked for again and starts when this one ends.
+      cache.delete(clipKey(Bs));
+      nextTrouble = ` · couldn't prepare ${name(Bs.t)} (${e.message}), trying again for when this song ends`;
+      return endOfSet(A);
+    }
     if (!running || A !== current) return;
     if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
     if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
@@ -622,7 +632,7 @@
         : ` → ${name(next.B.t)}`;
       $("mixStep").textContent = now >= next.tRide ? stageText(next, now) : "";
     } else {
-      line += plan[currentIdx + 1] ? " · preparing next song…" : " · last song";
+      line += plan[currentIdx + 1] ? nextTrouble || " · preparing next song…" : " · last song";
       $("mixStep").textContent = "";
     }
     if (pos < cur.s.settleEnd && cur.s.rin !== 1 && (!next || now < next.tRide))
