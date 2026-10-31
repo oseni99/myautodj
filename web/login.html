@@ -84,7 +84,8 @@ $("form").onsubmit = async e => {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
     const detail = (await r.json().catch(() => ({}))).detail;
-    $(r.status === 403 ? "invite" : r.status === 409 ? "name" : "password").classList.add("missing");  // the field to fix
+    // the field to fix: a 400 is about the username or the password, and its message says which
+    $(r.status === 403 ? "invite" : r.status === 409 || /^usernames/i.test(detail ?? "") ? "name" : "password").classList.add("missing");
     say(typeof detail === "string" ? detail : "Fill in every field.", true);
   } catch {
     say("Couldn't reach mydj. Check your connection and try again.", true);

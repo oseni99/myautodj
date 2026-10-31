@@ -8,3 +8,11 @@ function songName(t) {
   const i = n.indexOf(" - ");
   return i > 0 ? { title: n.slice(i + 3).trim(), artist: n.slice(0, i).trim() } : { title: n, artist: "" };
 }
+
+// "Ada's jam". A long username is cut short on screen, but "'s jam" always shows (see .jam-name).
+const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
+const jamName = host => `${hostName(host)}'s jam`;
+
+// A download error from the server, as the person reads it.
+const plainError = e => /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "Couldn't download it. The video is no longer on YouTube."
+  : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try again, or find another version.";

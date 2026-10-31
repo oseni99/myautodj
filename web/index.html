@@ -253,8 +253,6 @@ function swipeable(list, { commit, flick, act }) {
     }
   }, true);
 }
-const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
-const jamName = host => `${hostName(host)}'s jam`;
 const STAGE = { queued: "Waiting its turn", analysing: "Listening to it", planned: "Splitting it into parts", finishing: "Almost ready" };
 const getting = t => STAGE[t.status] ?? "Getting it ready";
 
@@ -476,8 +474,6 @@ const downloadText = s => !s ? "Waiting its turn"
   : s.status === "finding" ? "Finding the audio"
   : s.status === "downloading" ? `Downloading ${Math.round(s.progress * 100)}%`
   : s.status === "saving" ? "Saving" : s.status === "done" ? "Getting it ready" : "Waiting its turn";
-const plainError = e => /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "The video is no longer on YouTube."
-  : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try again, or find another version.";
 
 function ytButton(r) {
   const s = dl[dlKey(r.id)];
@@ -627,8 +623,10 @@ function drawJam() {
 $("jamStart").onclick = async () => { await post("/api/jams"); refresh(); };
 $("jamAdd").onclick = () => showTab("vLib");  // the host adds from their own library, in the app
 // Join by typing the code: six boxes, filled as you type, with the real input lying invisibly on top.
-let joinFocused = false;
-function drawJoin(state = "idle") {
+// The result stays until you type again: the keyboard closing (blur) must not hide "Open Ada's jam".
+let joinFocused = false, joinState = "idle";
+function drawJoin(state = joinState) {
+  joinState = state;
   const code = $("joinCode").value;
   draw($("joinCells"), [...code.padEnd(6, " ")].map((ch, i) =>
     `<span class="${joinFocused && i === Math.min(code.length, 5) ? "on" : ""}">${esc(ch.trim())}</span>`).join(""));
@@ -642,7 +640,7 @@ function drawJoin(state = "idle") {
 $("joinCode").oninput = () => {
   // only what a code can hold: no 0, o, 1, i or l, which are easy to misread
   $("joinCode").value = $("joinCode").value.toLowerCase().replace(/[^a-hjkmnp-z2-9]/g, "").slice(0, 6);
-  drawJoin();
+  drawJoin("idle");
 };
 $("joinCode").onfocus = () => { joinFocused = true; drawJoin(); };
 $("joinCode").onblur = () => { joinFocused = false; drawJoin(); };

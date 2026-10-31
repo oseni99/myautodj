@@ -76,8 +76,6 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
-const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
-const jamName = host => `${hostName(host)}'s jam`;
 const code = location.pathname.split("/")[2];
 let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set();
 let toastTimer;
@@ -185,8 +183,6 @@ $("mine").onclick = e => {
   const b = e.target.closest("button[data-again]");
   if (b) { $("q").value = b.dataset.again; findOnYouTube(); }
 };
-const plainError = e => /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "Couldn't download it. The video is no longer on YouTube."
-  : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try another version.";
 $("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); };
 $("findYt").onclick = findOnYouTube;
 $("ytList").onclick = e => { const b = e.target.closest("button[data-yt]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.yt)]); };
