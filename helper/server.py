@@ -399,8 +399,29 @@ downloads: dict[tuple, dict] = {}  # (person, video id) -> progress shown on the
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
+def _from_video(vid: str) -> dict | None:
+    """A song already downloaded from this YouTube video (by anyone), unless it failed."""
+    for p in DATA.glob("*/meta.json"):
+        meta = json.loads(p.read_text())
+        if meta.get("youtube_id") == vid and meta["status"] != "error":
+            return meta
+    return None
+
+
 def _download(user: str | None, vid: str, jam: str | None = None) -> None:
     state = downloads[(user, vid)]
+    known = _from_video(vid)
+    if known:  # someone already has it: no second download, and its stems and analysis are reused
+        try:
+            with _import_lock:
+                if jam:
+                    _jam_add(jam, known["id"], user, from_library=False)
+                else:
+                    _add_to(user, known["id"])
+            state.update(status="done", progress=1.0, track_id=known["id"], file=known["title"])
+        except Exception as e:  # e.g. the jam ended meanwhile
+            state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
+        return
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:

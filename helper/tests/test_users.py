@@ -92,3 +92,21 @@ def test_the_page_learns_who_is_signed_in_from_mydj_name(server, deleted):
     r = TestClient(server.app, base_url="https://testserver").get(
         "/api/me", headers={"Cookie": f"mydj_user={signed}; mydj_name=bob"})  # bob's name left in this browser
     assert "mydj_name=ann" in r.headers.get("set-cookie", ""), "a name left by someone else is corrected"
+
+
+def test_a_video_someone_already_has_is_not_downloaded_again(server, deleted, monkeypatch):
+    monkeypatch.setattr(server.genre, "find", lambda *a: None)
+    monkeypatch.setattr(server._downloader, "submit", lambda f, *args: f(*args))
+    monkeypatch.setattr(server.youtube, "download", lambda vid, folder, progress: (folder / "Last Last.opus").write_bytes(b"ann's copy") and folder / "Last Last.opus")
+    a, _ = sign_up(server, "ann")
+    a.post("/api/youtube/download", json={"id": "sameVideo01", "title": "Last Last"})
+    tid = server.downloads[("ann", "sameVideo01")]["track_id"]
+
+    def must_not_download(*a):
+        raise AssertionError("downloaded a video someone already has")
+    monkeypatch.setattr(server.youtube, "download", must_not_download)
+    b, _ = sign_up(server, "bob")
+    b.post("/api/youtube/download", json={"id": "sameVideo01", "title": "Last Last"})
+    state = server.downloads[("bob", "sameVideo01")]
+    assert (state["status"], state.get("track_id")) == ("done", tid), f"bob should get ann's song at once, got {state}"
+    assert ids(b) == [tid] and tid in ids(a), "it's on both lists, stored once"
