@@ -9,7 +9,7 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(setI
 
 function song(id) {
   return {
-    id, title: `${id}.flac`, status: 'ready', stem_seconds: 120,
+    id, title: `${id}.flac`, status: 'ready', stem_seconds: 120, url: `/data/${id}/original.opus`,
     stems: Object.fromEntries(STEMS.map(stem => [stem, `/data/${id}/${stem}.flac`])),
     analysis: {
       duration: 120, bpm: 120, camelot: '8A', lufs: -12, true_peak: -6,
@@ -185,4 +185,19 @@ test('if a warm song\'s parts fail to load, it plays out and the next song start
   await settle();
   assert.equal(p.world.mixState().running, true, 'not stuck in silence');
   assert.equal(p.world.mixState().current?.t.id, 'b');
+});
+
+test('Play starts a ready song from its original file, then its parts take over', async () => {
+  const p = player([song('a'), song('b')]), asked = [];
+  const realFetch = p.world.fetch;
+  p.world.fetch = async (url, opts) => { asked.push(url); return realFetch(url, opts); };
+  p.element('mixPlay').onclick();
+  await settle();
+  const audio = asked.filter(u => u.startsWith('/data/a/'));
+  assert.equal(audio[0], '/data/a/original.opus', 'the one small file comes first');
+  assert.deepEqual(audio.slice(1).sort(), STEMS.map(st => `/data/a/${st}.flac`).sort(), 'then its four parts');
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'a');
+  assert.equal(st.current.clip.bufs.bass.duration, 120, 'the parts swapped in');
+  assert.equal(st.next?.B.t.id, 'b', 'and the next song is lined up');
 });

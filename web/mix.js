@@ -392,7 +392,10 @@
   // ---------- driver ----------
   const EARLY_LEAD = 90;  // a cold render on the cloud takes ~50 s, so this keeps a margin
   let nextTrouble = "";  // why the next song isn't lined up, shown in place of "preparing next song…"
-  async function startMix(idx, pos) {
+  // `quick` (Play): start from the song's original file, one small download, while its parts or
+  // render load; they swap in at the same spot well before the first mix. Skip doesn't: it lands
+  // 10 s before a mix, which needs the render right away.
+  async function startMix(idx, pos, quick = false) {
     stopMix();
     running = true; currentIdx = idx; nextTrouble = "";
     const id = ++startId; // a newer start (Skip while loading) supersedes this one
@@ -405,18 +408,22 @@
     // that starts at its own speed plays them at once and the render takes over when
     // it arrives. Only with EARLY_LEAD seconds to spare, so a slow render still beats the change.
     const moves = s.curve.findIndex(k => k[1] !== 1), early = moves > 0 && s.curve[moves - 1][0] - from >= EARLY_LEAD;
-    $("mixNow").textContent = early ? "Loading…" : "Preparing key-locked stems… (first time takes up to a minute per song)";
-    const rendered = loadClip(s);
-    if (plan[idx + 1]) loadClip(plan[idx + 1]);
+    const fast = quick && (moves < 0 || early);  // at its own speed for long enough to swap the parts in
+    $("mixNow").textContent = fast || early ? "Loading…" : "Preparing key-locked stems… (first time takes up to a minute per song)";
+    // The small original goes first on its own: the 70 MB of parts would otherwise share the line with it.
+    // Renders are asked for at once, though: the cloud takes up to a minute to make one, and asking downloads nothing.
+    for (const p of [s, plan[idx + 1]]) if (p && rides(p)) requestRender(p).catch(() => {});
     let clip;
-    try { clip = await (early ? originalClip(s.t) : rendered); } catch (e) { return failed(e); }
+    try { clip = await (fast ? fileClip(s.t) : early ? originalClip(s.t) : loadClip(s)); } catch (e) { return failed(e); }
+    loadClip(s).catch(() => {});  // the parts or render, for the swap below (swapClip reports a failure)
+    if (plan[idx + 1]) loadClip(plan[idx + 1]).catch(() => {});
     if (!running || id !== startId) return;
     const d = current = startDeck(s, clip, ctx.currentTime + 0.1, from, 1);
     decks = [current];
     $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
     if (isLast(idx)) endOfSet(current);
     // Transitions are timed from the deck's map, so the next one waits for the render.
-    if (early) try { await swapClip(d, s); } catch (e) { return failed(e); }
+    if (fast || early) try { await swapClip(d, s); } catch (e) { return failed(e); }
     if (running && current === d) { scheduleNext(); showSetlist(); }
   }
 
@@ -428,21 +435,23 @@
     try { return await ctx.decodeAudioData(await (await fetch(t.url)).arrayBuffer()); }
     catch { return ctx.decodeAudioData(await (await fetch(`/api/tracks/${t.id}/listen`)).arrayBuffer()); }  // e.g. an iPhone and .opus
   }
+  // The whole original plays where the drums go; the other parts stay silent until the real ones swap in.
+  async function fileClip(t) {
+    const buf = await decodeOriginal(t), silent = ctx.createBuffer(1, 1, ctx.sampleRate), map = [[0, 0], [buf.duration, buf.duration]];
+    return { bufs: { drums: buf, bass: silent, other: silent, vocals: silent }, map, inv: map };
+  }
   async function warmStart(t) {
     stopMix();
     running = true; currentIdx = 0; nextTrouble = "";
     const id = ++startId;
     plan = makePlan([t]);
     $("mixNow").textContent = "Loading…";
-    let buf;
-    try { buf = await decodeOriginal(t); } catch (e) {
+    let clip;
+    try { clip = await fileClip(t); } catch (e) {
       if (running && id === startId) { stopMix(); $("mixNow").textContent = `Couldn't load ${name(t)} (${e.message}). Press Play to try again.`; }
       return;
     }
     if (!running || id !== startId) return;
-    // The whole original plays where the drums go; the other parts stay silent until the real ones swap in.
-    const silent = ctx.createBuffer(1, 1, ctx.sampleRate), map = [[0, 0], [buf.duration, buf.duration]];
-    const clip = { bufs: { drums: buf, bass: silent, other: silent, vocals: silent }, map, inv: map };
     warming = t.id;
     current = startDeck(plan[0], clip, ctx.currentTime + 0.1, plan[0].entry, 1);
     decks = [current];
@@ -646,7 +655,7 @@
     cache.clear();
     if (!order.length) return warmStart(setlist.order[0]);
     plan = makePlan(order);
-    startMix(0);
+    startMix(0, undefined, true);
   }
   $("mixPlay").onclick = play;
   // Pause freezes the whole mix where it is, mid-song or mid-transition. It stops
