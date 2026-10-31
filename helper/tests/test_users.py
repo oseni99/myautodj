@@ -145,3 +145,19 @@ def test_progress_omits_completed_download_after_library_removal(server, deleted
     assert a.delete(f"/api/tracks/{tid}").status_code == 200
     assert [s["id"] for s in a.get("/api/youtube/downloads").json()] == ["pending"]
     assert [s["id"] for s in b.get("/api/youtube/downloads").json()] == ["video"]
+
+
+def test_downloads_take_only_a_video_id(server, deleted, monkeypatch):
+    monkeypatch.setattr(server._downloader, "submit", lambda f, *args: None)
+    a, _ = sign_up(server, "ann")
+    for bad in ("abc&list=PL0123456789", "https://example.com/x", "short"):
+        assert a.post("/api/youtube/download", json={"id": bad}).status_code == 422, f"{bad!r} refused"
+    assert a.post("/api/youtube/download", json={"id": "dQw4w9WgXcQ"}).status_code == 200
+
+
+def test_only_your_own_songs_take_a_genre_fix(server, deleted):
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    tid = server._import(b"ann's song", "Mine.mp3", "ann")["id"]
+    assert b.post(f"/api/tracks/{tid}/genre", json={"genre": "amapiano"}).status_code == 404, "not on bob's list"
+    assert a.post(f"/api/tracks/{tid}/genre", json={"genre": "amapiano"}).json()["genre"] == "amapiano"

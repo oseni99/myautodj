@@ -466,7 +466,7 @@ def youtube_search(q: str, response: Response, request: Request, jam: str = ""):
 
 
 class DownloadRequest(BaseModel):
-    id: str
+    id: str = Field(pattern=r"^[\w-]{11}$")  # a YouTube video id, never a URL or "id&list=..." (a whole playlist)
     title: str = ""
     jam: str = ""  # a jam's code: the song goes to that jam, not to your list
 
@@ -699,10 +699,12 @@ class GenreRequest(BaseModel):
 
 
 @app.post("/api/tracks/{tid}/genre")
-def set_genre(tid: str, req: GenreRequest):
-    """Your correction of the genre guess; kept across re-analysis."""
+def set_genre(tid: str, req: GenreRequest, request: Request):
+    """Your correction of the genre guess; kept across re-analysis. Songs are shared, so only for one on your list."""
     if not _meta_path(tid).exists() or req.genre not in genre.GENRES:
         raise HTTPException(400)
+    if request.state.user and tid not in _users[request.state.user]["songs"]:
+        raise HTTPException(404)
     _update(tid, genre=req.genre)
     return _read_meta(tid)
 

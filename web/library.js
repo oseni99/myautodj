@@ -75,6 +75,13 @@ async function loadJam() {
     fetch(`/api/jams/${jam.code}/now`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: now }) });
 }
 
-// Not while the tab is hidden: each request keeps the cloud app (and its bill) running.
-setInterval(() => document.hidden || refresh(), 2000);
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
+// Not while the tab is hidden: each request keeps the cloud app (and its bill) running. And not while
+// the last one is still out: waking the app takes about 12 s, and the ticks would pile up behind it.
+let refreshing = false;
+async function poll() {
+  if (document.hidden || refreshing) return;
+  refreshing = true;
+  try { await refresh(); } finally { refreshing = false; }
+}
+setInterval(poll, 2000);
+document.addEventListener("visibilitychange", poll);

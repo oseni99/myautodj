@@ -78,6 +78,8 @@ const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Typ
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
 const code = location.pathname.split("/")[2];
 let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set();
+// Asked for, and its download hasn't failed: a failed one can be added again.
+const added = id => asked.has(id) && !state?.downloading.some(d => d.id === id && d.status === "error");
 let toastTimer;
 const toast = text => { $("toastText").textContent = text; $("toast").classList.remove("out"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.add("out"), 3000); };
 const query = () => $("q").value.trim();
@@ -140,7 +142,7 @@ function drawYt() {
   $("ytBox").hidden = !show;
   if (!show) return;
   $("ytTitle").textContent = yt.busy && isLink(yt.q) ? "Reading the playlist…" : "On YouTube";
-  const addable = yt.results.filter(r => !r.in_library && !asked.has(r.id));
+  const addable = yt.results.filter(r => !r.in_library && !added(r.id));
   draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
     + (isLink(yt.q) && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
   if (yt.busy) return draw($("ytList"), [0, 80, 160].map(ms => `<li class="item skel" aria-hidden="true" style="animation-delay: ${ms}ms">
@@ -148,7 +150,7 @@ function drawYt() {
     <div class="line" style="width: 56px; height: 40px; border-radius: 8px"></div></li>`).join(""));
   draw($("ytList"), yt.results.map(r => `<li class="item"><div class="text"><span class="title clip">${esc(r.title)}</span>
     <span class="sub clip">${esc(r.channel ?? "")}${r.duration ? `, ${fmt(r.duration)}` : ""}</span></div>
-    ${r.in_library || asked.has(r.id) ? '<button class="btn small" disabled>Added</button>' : `<button class="btn small" data-yt="${r.id}">Add</button>`}</li>`).join(""));
+    ${r.in_library || added(r.id) ? '<button class="btn small" disabled>Added</button>' : `<button class="btn small" data-yt="${r.id}">Add</button>`}</li>`).join(""));
 }
 
 async function findOnYouTube() {
@@ -186,7 +188,7 @@ $("mine").onclick = e => {
 $("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); };
 $("findYt").onclick = findOnYouTube;
 $("ytList").onclick = e => { const b = e.target.closest("button[data-yt]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.yt)]); };
-$("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && !asked.has(r.id))); };
+$("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && !added(r.id))); };
 $("library").onclick = async e => {
   const b = e.target.closest("button[data-lib]");
   if (!b) return;
@@ -198,8 +200,15 @@ $("library").onclick = async e => {
 };
 
 // Not while the tab is hidden: each request keeps the cloud app running.
-const timer = setInterval(() => document.hidden || refresh(), 2000);
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
+// One refresh at a time: waking the app takes about 12 s, and the ticks would pile up behind it.
+let refreshing = false;
+async function poll() {
+  if (document.hidden || refreshing) return;
+  refreshing = true;
+  try { await refresh(); } finally { refreshing = false; }
+}
+const timer = setInterval(poll, 2000);
+document.addEventListener("visibilitychange", poll);
 fetch("/api/tracks").then(r => r.json()).then(t => { library = t; state && drawLibrary(); });
 refresh();
 </script>
