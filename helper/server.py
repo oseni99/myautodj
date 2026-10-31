@@ -410,17 +410,18 @@ def _from_video(vid: str) -> dict | None:
 
 def _download(user: str | None, vid: str, jam: str | None = None) -> None:
     state = downloads[(user, vid)]
-    known = _from_video(vid)
-    if known:  # someone already has it: no second download, and its stems and analysis are reused
-        try:
-            with _import_lock:
+    try:
+        with _import_lock:  # the lock a delete takes too, so the song can't vanish between the check and the add
+            known = _from_video(vid)
+            if known:  # someone already has it: no second download, and its stems and analysis are reused
                 if jam:
                     _jam_add(jam, known["id"], user, from_library=False)
                 else:
                     _add_to(user, known["id"])
-            state.update(status="done", progress=1.0, track_id=known["id"], file=known["title"])
-        except Exception as e:  # e.g. the jam ended meanwhile
-            state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
+                state.update(status="done", progress=1.0, track_id=known["id"], file=known["title"])
+                return
+    except Exception as e:  # e.g. the jam ended meanwhile
+        state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
         return
     state.update(status="finding")  # finding the video's streams takes most of the wait
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
