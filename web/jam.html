@@ -77,9 +77,9 @@ const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2,
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
 const code = location.pathname.split("/")[2];
-let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set();
+let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set(), submitting = new Set();
 // Asked for, and its download hasn't failed: a failed one can be added again.
-const added = id => asked.has(id) && !state?.downloading.some(d => d.id === id && d.status === "error");
+const added = id => submitting.has(id) || asked.has(id) && !state?.downloading.some(d => d.id === id && d.status === "error");
 let toastTimer;
 const toast = text => { $("toastText").textContent = text; $("toast").classList.remove("out"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.add("out"), 3000); };
 const query = () => $("q").value.trim();
@@ -168,6 +168,8 @@ async function findOnYouTube() {
     if (!r.ok) { search.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
     search.results = await r.json();
     if (yt !== search) return;
+    for (const r of search.results) if (!r.in_library && !submitting.has(r.id)
+      && !state?.downloading.some(d => d.id === r.id && d.status !== "error")) asked.delete(r.id);
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
     if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
     if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
@@ -178,6 +180,7 @@ async function findOnYouTube() {
 async function addFromYouTube(items) {
   for (const r of items) {
     asked.add(r.id);
+    submitting.add(r.id);
     drawYt();
     try {
       const res = await post("/api/youtube/download", { id: r.id, title: r.title, jam: code });
@@ -185,9 +188,8 @@ async function addFromYouTube(items) {
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't add this song. Try again.");
     } catch (e) {
       asked.delete(r.id);
-      drawYt();
       return toast(e.message || "Couldn't add this song. Try again.");
-    }
+    } finally { submitting.delete(r.id); drawYt(); }
   }
   toast(items.length > 1 ? `Adding ${items.length} songs to ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
   refresh();

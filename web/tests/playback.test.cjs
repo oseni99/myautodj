@@ -265,3 +265,53 @@ test('a spot saved inside a mix picks up at the start of the next song', async (
   for (let k = 0; k < 3; k++) await settle();
   assert.equal(p.world.mixState().current.t.id, 'b');
 });
+
+test('Stop and final completion clear saved playback immediately', async () => {
+  const p = player([song('a')]);
+  let cleared = 0;
+  p.world.clearMixResume = () => cleared++;
+  p.world.mixResume(['a'], 'a', 30);
+  await settle();
+  assert.equal(cleared, 0, 'starting playback keeps its save');
+  p.element('mixStop').onclick();
+  assert.equal(cleared, 1, 'Stop clears without waiting for a timer');
+  p.world.mixResume(['a'], 'a', 30);
+  await settle();
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  assert.equal(cleared, 2, 'completion clears without waiting for a save timer');
+});
+
+test('a still-preparing saved song resumes from its original and swaps in its stems', async () => {
+  const pending = song('b'); pending.status = 'planned';
+  const p = player([song('a'), pending, song('c')]);
+  p.world.plannable = t => !!t.analysis;
+  assert.equal(p.world.mixResume(['a', 'b', 'c'], 'b', 30), true);
+  await settle();
+  let st = p.world.mixState();
+  assert.equal(st.current.t.id, 'b');
+  assert.equal(st.warming, true);
+  assert(Math.abs(st.posAt(st.current, p.ctx.currentTime) - 30) < 1);
+  assert.deepEqual(Array.from(p.world.mixDebug().plan, s => s.t.id), ['a', 'b']);
+  p.world.tracks = [song('a'), song('b'), song('c')];
+  p.world.showSetlist();
+  for (let k = 0; k < 3; k++) await settle();
+  st = p.world.mixState();
+  assert.equal(st.current.t.id, 'b');
+  assert.equal(st.warming, false);
+  assert.equal(st.next?.B.t.id, 'c');
+});
+
+test('a resumed song that never gets ready moves forward without replaying earlier songs', async () => {
+  const pending = song('b'); pending.status = 'planned';
+  const p = player([song('a'), pending, song('c')]);
+  p.world.plannable = t => !!t.analysis;
+  p.world.mixResume(['a', 'b', 'c'], 'b', 30);
+  await settle();
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current.t.id, 'c');
+});

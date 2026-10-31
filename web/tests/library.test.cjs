@@ -69,7 +69,7 @@ test('switching into a jam keeps library progress separate and polls both destin
   Object.assign(l.world, {
     API: '', loadTracks: async () => true, incoming: [],
     showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {}, offerResume() {},
-    post: async (_, body) => ({ json: async () => ({ ...body, status: 'queued' }) }),
+    post: async (_, body) => ({ ok: true, json: async () => ({ ...body, status: 'queued' }) }),
     fetch: async url => {
       urls.push(url);
       const jam = new URL(url, 'https://test').searchParams.get('jam');
@@ -87,3 +87,24 @@ test('switching into a jam keeps library progress separate and polls both destin
   assert.equal(l.run('dl[dlKey("video", "")].status'), 'done');
   assert.equal(l.run('dl[dlKey("video", "shared")].status'), 'done');
 });
+
+for (const jam of ['', 'shared']) {
+  for (const outcome of ['http', 'network', 'accepted']) {
+    test(`main Add keeps ${jam || 'library'} requests retryable after ${outcome}`, async () => {
+      const l = library();
+      l.world.window.jamCode = jam;
+      l.world.addIncoming = () => {};
+      l.world.post = async () => {
+        if (outcome === 'network') throw new Error('offline');
+        return { ok: outcome === 'accepted', json: async () => outcome === 'accepted'
+          ? { id: 'video', jam, status: 'queued' } : { detail: 'bucket down' } };
+      };
+      l.run('yt.results[0].in_library = false;');
+      await l.run('addFromYouTube(yt.results)');
+      assert.equal(l.run('dl[dlKey("video")].status'), outcome === 'accepted' ? 'queued' : 'error');
+      const button = l.run('ytButton(yt.results[0])');
+      if (outcome === 'accepted') assert.match(button, /disabled/);
+      else { assert.match(button, /data-add="video"/); assert.match(button, /Retry/); }
+    });
+  }
+}

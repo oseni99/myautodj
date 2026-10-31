@@ -446,11 +446,11 @@
     const buf = await decodeOriginal(t), silent = ctx.createBuffer(1, 1, ctx.sampleRate), map = [[0, 0], [buf.duration, buf.duration]];
     return { bufs: { drums: buf, bass: silent, other: silent, vocals: silent }, map, inv: map };
   }
-  async function warmStart(t) {
+  async function warmStart(t, pos, played = []) {
     stopMix();
-    running = true; currentIdx = 0; nextTrouble = "";
+    running = true; currentIdx = played.length; nextTrouble = "";
     const id = ++startId;
-    plan = makePlan([t]);
+    plan = [...played, ...makePlan([t])];
     $("mixNow").textContent = "Loading…";
     let clip;
     try { clip = await fileClip(t); } catch (e) {
@@ -459,7 +459,8 @@
     }
     if (!running || id !== startId) return;
     warming = t.id;
-    current = startDeck(plan[0], clip, ctx.currentTime + 0.1, plan[0].entry, 1);
+    const s = plan[currentIdx];
+    current = startDeck(s, clip, ctx.currentTime + 0.1, Math.max(s.entry, pos ?? s.entry), 1);
     decks = [current];
     $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
     endOfSet(current);  // if it's still not ready at its end, the set moves on from there
@@ -508,8 +509,12 @@
     lateTimer = at(end, () => {
       if (!running || current !== d) return;
       if (plan[currentIdx + 1]) return startMix(currentIdx + 1);
-      if (warming && setlist.order.some(ready)) return play();  // a warm song that never got ready: play what is
+      if (warming) {
+        const nextSong = setlist.order.slice(currentIdx + 1).find(ready);
+        if (nextSong) return window.mixResume(setlist.order.map(t => t.id), nextSong.id);
+      }
       stopMix();
+      window.clearMixResume?.();
       $("mixNow").textContent = "Set finished.";
       $("mixStep").textContent = "";
       $("meters").hidden = true;
@@ -671,12 +676,13 @@
     ctx.resume();
     stopMix();
     showSetlist();
-    const here = new Map(setlist.order.filter(ready).map(t => [t.id, t])), order = ids.map(i => here.get(i)).filter(Boolean);
+    const here = new Map(setlist.order.filter(t => ready(t) || t.id === id).map(t => [t.id, t])), order = ids.map(i => here.get(i)).filter(Boolean);
     let idx = order.findIndex(t => t.id === id);
     if (idx < 0) { pos = undefined; idx = order.findIndex(t => ids.indexOf(t.id) > ids.indexOf(id)); }
     if (idx < 0) return false;
     const played = order.slice(0, idx).map(t => ({ t, entry: 0, rin: 1, rout: 1, curve: [[0, 1]] }));
     cache.clear();
+    if (!ready(order[idx])) { warmStart(order[idx], pos, played); return true; }
     plan = [...played, ...makePlan(order.slice(idx))];  // it comes in at its own speed, as a set's first song does
     const s = plan[idx];
     if (pos != null && !isLast(idx) && pos > (s.style === "blend" ? s.rideStart : s.exit) - 10) {
@@ -698,7 +704,7 @@
     if (e.code !== "Space" || !running || /INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)) return;
     e.preventDefault(); setPaused(!paused);
   });
-  $("mixStop").onclick = () => { stopMix(); $("mixNow").textContent = "Stopped."; $("mixStep").textContent = ""; $("meters").hidden = true; };
+  $("mixStop").onclick = () => { stopMix(); window.clearMixResume?.(); $("mixNow").textContent = "Stopped."; $("mixStep").textContent = ""; $("meters").hidden = true; };
   // Jump to 10 seconds before the next tempo ride (or the one after, if already in it).
   $("mixSkip").onclick = () => {
     let idx = currentIdx;

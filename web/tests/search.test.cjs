@@ -13,7 +13,7 @@ function searchPage(file) {
   let q = '';
   const world = {
     window: {}, document: { getElementById: element }, esc: String, fmt: String, setInterval() {},
-    query: () => q, isLink: () => false, drawLibrary() {}, drawYt() {}, code: 'shared', yt: {}, dl: {}, dlKey: id => id,
+    query: () => q, isLink: () => false, drawLibrary() {}, drawYt() {}, code: 'shared', asked: new Set(), submitting: new Set(), state: { downloading: [] }, yt: {}, dl: {}, dlKey: id => id,
     fetch: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
   };
   vm.createContext(world);
@@ -61,7 +61,7 @@ for (const outcome of ['http', 'network', 'accepted']) {
   test(`guest Add handles ${outcome} responses`, async () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'jam.html'), 'utf8');
     const messages = [], world = {
-      asked: new Set(), code: 'shared', state: { host: 'ann' }, drawYt() {}, refresh() {}, ended() {},
+      asked: new Set(), submitting: new Set(), code: 'shared', state: { host: 'ann' }, drawYt() {}, refresh() {}, ended() {},
       jamName: String, toast: message => messages.push(message),
       post: async () => { if (outcome === 'network') throw new Error('offline'); return { ok: outcome === 'accepted', status: outcome === 'accepted' ? 200 : 500, json: async () => ({ detail: 'Try again' }) }; },
     };

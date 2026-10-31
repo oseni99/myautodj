@@ -291,7 +291,7 @@ def _worker(take, stage) -> None:
         except Exception as e:  # surface the failure on the page
             _update(tid, status="error", error=f"{type(e).__name__}: {e}")
         if tid in _trash_when_done:
-            _trash_if_unused(tid)
+            _try_trash(tid)
 
 
 for _take, _stage in [s for s in ((jobs.get, _analyse), (_next_planned, _split), (_finishing.get, _finish))
@@ -585,19 +585,46 @@ def _trash_if_unused(tid: str) -> None:
         meta = _read_meta(tid)
         if meta["status"] not in ("ready", "error"):  # a worker still writes to its folder; tried after each stage
             return
-        _trash_when_done.discard(tid)
         if _unused(tid):
             _trash(tid, meta)
+        _trash_when_done.discard(tid)
+
+
+def _try_trash(tid: str) -> None:
+    try:
+        _trash_if_unused(tid)
+    except Exception as e:
+        print(f"Cleanup of {tid} failed; will retry: {type(e).__name__}: {e}", flush=True)
+
+
+def _cleanup_pending() -> None:
+    with _import_lock:
+        pending = list(_trash_when_done)
+    for tid in pending:
+        _try_trash(tid)
+
+
+def _cleanup_worker() -> None:
+    while True:
+        time.sleep(5)
+        _cleanup_pending()
 
 
 def _end_jam(code: str) -> None:
     with _jams_lock:
         jam = _jams.pop(code, None)
         if jam:
-            _save_jams()
-    for tid in {s["id"] for s in jam["songs"] + jam.get("removed", [])} if jam else ():
-        _trash_when_done.add(tid)
-        _trash_if_unused(tid)
+            try:
+                _save_jams()
+            except Exception:
+                _jams[code] = jam
+                _save_jams()
+                raise
+    tids = {s["id"] for s in jam["songs"] + jam.get("removed", [])} if jam else set()
+    with _import_lock:
+        _trash_when_done.update(tids)
+    for tid in tids:
+        _try_trash(tid)
 
 
 def _live_jam(code: str) -> dict | None:
@@ -987,3 +1014,6 @@ def bench(request: Request):
     if not _admin(request):
         raise HTTPException(404)
     return _page("bench.html")
+
+
+threading.Thread(target=_cleanup_worker, daemon=True).start()

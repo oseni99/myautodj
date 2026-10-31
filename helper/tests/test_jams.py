@@ -11,6 +11,7 @@ from test_users import deleted, ids, server, sign_up  # noqa: F401  fixtures sha
 def jam(server, deleted, monkeypatch):
     """ann hosts a jam and bob has opened its link; returns (ann, bob, code)."""
     monkeypatch.setattr(server, "_jams", {})
+    monkeypatch.setattr(server, "_trash_when_done", set())
     a, _ = sign_up(server, "ann")
     b, _ = sign_up(server, "bob")
     code = a.post("/api/jams").json()["code"]

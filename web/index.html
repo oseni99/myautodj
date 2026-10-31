@@ -479,7 +479,15 @@ async function findOnYouTube() {
 async function addFromYouTube(items, jam = window.jamCode ?? "") {
   // Songs you add join tonight's set by themselves once they're ready (during a jam, they go to the jam).
   if (!jam) addIncoming(items.map(r => ({ id: r.id, title: r.title })));
-  for (const r of items) dl[dlKey(r.id, jam)] = await (await post("/api/youtube/download", { id: r.id, title: r.title, jam })).json();
+  for (const r of items) {
+    try {
+      const response = await post("/api/youtube/download", { id: r.id, title: r.title, jam });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail ?? "Couldn't add this song. Try again.");
+      dl[dlKey(r.id, jam)] = await response.json();
+    } catch (e) {
+      dl[dlKey(r.id, jam)] = { id: r.id, jam, status: "error", error: e.message };
+    }
+  }
   drawLibrary();
 }
 
@@ -695,6 +703,12 @@ $("jamShare").onclick = async () => {
 // won't start sound before a tap on the new page, so that tap can't be skipped (a laptop may allow it).
 const RESUME = storeKey("resume"), RESUME_FOR = 3 * 3600 * 1000;
 let wasRunning = false, resumeOffer = null, offered = false;
+window.clearMixResume = () => {
+  wasRunning = false;
+  resumeOffer = null;
+  $("resumeHint").hidden = true;
+  try { localStorage.removeItem(RESUME); } catch {}
+};
 setInterval(() => {  // not gated on a hidden tab, so a locked phone keeps saving while it can
   const st = mixState();
   if (st.running && st.current) {
@@ -702,8 +716,7 @@ setInterval(() => {  // not gated on a hidden tab, so a locked phone keeps savin
     const saved = { ids: mixDebug().plan.map(p => p.t.id), id: st.current.t.id, pos: st.posAt(st.current, ctx.currentTime), paused: st.paused, at: Date.now() };
     try { localStorage.setItem(RESUME, JSON.stringify(saved)); } catch {}
   } else if (wasRunning) {  // Stop pressed, or the set finished: nothing to pick up
-    wasRunning = false;
-    try { localStorage.removeItem(RESUME); } catch {}
+    window.clearMixResume();
   }
 }, 2000);
 function offerResume() {
