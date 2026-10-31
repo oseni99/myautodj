@@ -507,15 +507,18 @@ def youtube_downloads(request: Request, jam: str = ""):
 
 
 # ---------- jams ----------
-def _jam_add(code: str, tid: str, by: str | None, from_library: bool) -> None:
+def _jam_add(code: str, tid: str, by: str | None, from_library: bool) -> bool:
+    """Add a song to a jam. False when it's already in, added by anyone: it keeps its first adder."""
     with _jams_lock:
         jam = _jams.get(code)
         if not jam:
             raise ValueError("This jam has ended.")
-        if not any(s["id"] == tid and s["by"] == by for s in jam["songs"]):
-            jam["songs"].append({"id": tid, "by": by, "added": time.time(), "from_library": from_library})
+        if any(s["id"] == tid for s in jam["songs"]):
+            return False
+        jam["songs"].append({"id": tid, "by": by, "added": time.time(), "from_library": from_library})
         jam["last_added"] = time.time()
         _save_jams()
+        return True
 
 
 def _trash_if_unused(tid: str) -> None:
@@ -628,7 +631,7 @@ def jam_state(code: str, request: Request):
     """What a guest sees: whose jam, what's playing, and their own songs with their progress."""
     jam, user = _member(code, request), request.state.user
     metas = {s["id"]: _read_meta(s["id"]) for s in jam["songs"] if _meta_path(s["id"]).exists()}
-    return {"code": code, "host": jam["host"],
+    return {"code": code, "host": jam["host"], "in_jam": [s["id"] for s in jam["songs"]],  # everyone's, for "In the jam"
             "now": _title(metas[jam["now"]]) if jam["now"] in metas else None,
             "songs": [{"id": s["id"], "title": _title(metas[s["id"]]), "status": metas[s["id"]]["status"],
                        "from_library": s["from_library"]}
@@ -650,10 +653,10 @@ def add_to_jam(code: str, req: JamSong, request: Request):
         raise HTTPException(404)
     with _import_lock:  # so an ending jam's cleanup can't run between the check and the add
         try:
-            _jam_add(code, req.id, request.state.user, from_library=True)
+            new = _jam_add(code, req.id, request.state.user, from_library=True)
         except ValueError as e:
             raise HTTPException(404, str(e))
-    return {"added": req.id}
+    return {"added": req.id, "already": not new}
 
 
 class NowPlaying(BaseModel):

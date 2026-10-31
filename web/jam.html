@@ -125,7 +125,7 @@ function drawMine() {
 }
 
 function drawLibrary() {
-  const added = new Set(state.songs.map(s => s.id)), q = query().toLowerCase();
+  const added = new Set(state.in_jam), q = query().toLowerCase();  // anyone's: a song already in the jam isn't added twice
   const ready = library.filter(t => t.status === "ready" && (!q || isLink(q) || t.title.toLowerCase().includes(q)))
     .sort((a, b) => songName(a).title.localeCompare(songName(b).title));
   draw($("library"), ready.map(t => {
@@ -194,8 +194,9 @@ $("library").onclick = async e => {
   if (!b) return;
   b.disabled = true;
   const r = await post(`/api/jams/${code}/songs`, { id: b.dataset.lib });
-  if (r.status === 404 && (await r.json().catch(() => ({}))).detail === "This jam has ended.") return ended();
-  toast(`Added to ${jamName(state.host)}`);
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 404 && body.detail === "This jam has ended.") return ended();
+  toast(body.already ? `Already in ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
   refresh();
 };
 

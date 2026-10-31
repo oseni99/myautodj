@@ -132,3 +132,13 @@ def test_a_typed_code_finds_a_running_jam(server, jam):
     assert b.get(f"/api/jams/{code.upper()}/exists").json() == {"host": "ann"}, "found, whatever the case typed"
     a.delete(f"/api/jams/{code}")
     assert b.get(f"/api/jams/{code}/exists").status_code == 404, "an ended jam isn't found"
+
+
+def test_a_song_already_in_the_jam_is_not_added_again(server, jam):
+    a, b, code = jam
+    tid = ready(server, b"everyone's favourite", user="ann")
+    server._add_to("bob", tid)  # bob has it in his library too
+    assert a.post(f"/api/jams/{code}/songs", json={"id": tid}).json()["already"] is False
+    assert b.post(f"/api/jams/{code}/songs", json={"id": tid}).json()["already"] is True, "bob is told it's in"
+    assert [s["by"] for s in server._jams[code]["songs"]] == ["ann"], "listed once, by its first adder"
+    assert b.get(f"/api/jams/{code}").json()["in_jam"] == [tid], "bob's page sees it's in, so it shows In the jam"
