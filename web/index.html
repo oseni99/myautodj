@@ -9,135 +9,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
-<style>
-  :root {
-    --bg: #181818; --s1: #1F1F1F; --s2: #272727; --s3: #313131;
-    --text: #F5F5F5; --text2: #B3B3B3; --text3: #8C8C8C; --soft: #D9D9D9;
-    --accent: #FF4FA3; --lilac: #A99BFF; --err: #FFB3B3;
-    --line: 0 0 0 1px rgba(255, 255, 255, 0.08);
-    --out: cubic-bezier(0.23, 1, 0.32, 1); --inout: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  * { box-sizing: border-box; }
-  html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior: none; background: var(--bg); }
-  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 400 16px/24px Manrope, system-ui, sans-serif; }
-  h1, h2 { margin: 0; text-wrap: balance; letter-spacing: -0.02em; }
-  p { margin: 0; text-wrap: pretty; }
-  a { color: #FF8CC4; }
-  button, input { font: inherit; color: inherit; }
-  button, a, label { touch-action: manipulation; }
-  button, a { -webkit-user-select: none; user-select: none; transition: transform 160ms var(--out); }
-  button { border: 0; cursor: pointer; }
-  button:active:not(:disabled), a:active { transform: scale(0.97); }
-  button:disabled { opacity: 0.5; cursor: default; }
-  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-  input { font-size: 16px; }  /* 16px, or the iPhone zooms into the field */
-  [hidden] { display: none !important; }
-  .num { font-variant-numeric: tabular-nums; }
-  .sub { font-size: 14px; line-height: 20px; color: var(--text2); }
-  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: var(--s1); box-shadow: var(--line); font-weight: 600; text-decoration: none; color: var(--text); }
-  .btn.main { background: var(--text); color: var(--bg); box-shadow: none; }
-  .btn.small { min-height: 40px; font-size: 14px; line-height: 20px; background: var(--s2); box-shadow: none; }
-  .btn.square { width: 44px; padding: 0; }
-  .btn.danger { color: var(--err); }
-  .card { padding: 24px; border-radius: 24px; background: var(--s1); box-shadow: var(--line); display: flex; flex-direction: column; gap: 16px; }
-  @media (hover: hover) and (pointer: fine) {
-    a:hover { color: #FFB3D8; }
-    .btn:hover:not(:disabled), .shapes button:hover { filter: brightness(1.15); }
-    .song:hover { background: var(--s1); }
-  }
-
-  header.top { display: flex; justify-content: space-between; align-items: center; padding: max(16px, env(safe-area-inset-top)) 24px 0; position: relative; }
-  .brand { font-size: 20px; line-height: 28px; font-weight: 600; }
-  .avatar { flex-shrink: 0; width: 40px; height: 40px; border-radius: 9999px; background: var(--s2); font-size: 14px; font-weight: 600; }
-  .menu { position: absolute; top: calc(100% + 8px); right: 24px; z-index: 5; min-width: 200px; padding: 8px; border-radius: 16px; background: var(--s2); box-shadow: var(--line), 0 12px 32px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column;
-    transform-origin: top right; transition: opacity 150ms var(--out), transform 150ms var(--out); }
-  @starting-style { .menu { opacity: 0; transform: scale(0.95); } }
-  .menu p { padding: 8px 12px; }
-  .menu a, .menu button { display: block; text-align: left; padding: 12px; border-radius: 8px; background: none; color: var(--text); text-decoration: none; font-weight: 500; }
-
-  main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
-  .view { display: flex; flex-direction: column; }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 24px 0; }
-  .head h1 { font-size: 24px; line-height: 32px; font-weight: 600; }
-
-  /* Mix */
-  #nowTitle { font-size: 40px; line-height: 44px; font-weight: 600; padding-top: 32px; background: linear-gradient(90deg, #FFFFFF, #9B9B9B); -webkit-background-clip: text; background-clip: text; color: transparent;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  #nowArtist { margin-top: 8px; font-size: 18px; line-height: 28px; font-weight: 500; color: var(--text2); }
-  .strip { position: relative; height: 80px; margin: 32px 0 0; overflow: hidden; }
-  .strip .lane { position: absolute; left: 0; right: 0; height: 24px; border-radius: 8px; overflow: hidden; }
-  .strip .a { top: 8px; background: var(--s2); }
-  .strip .fill { height: 100%; background: var(--accent); transform-origin: left; }
-  .strip .b { top: 48px; background: var(--lilac); }
-  .strip .zone { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 8px; border: 1px dashed var(--text3); }
-  .strip .playhead { position: absolute; inset: 0; }
-  .strip .playhead::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--text); }
-  .strip .fill, .strip .playhead { transition: transform 250ms linear; }
-  #nowNext { margin-top: 12px; color: var(--soft); }
-  .controls { display: flex; align-items: center; gap: 12px; padding-top: 32px; }
-  #bPlay { min-width: 112px; font-size: 18px; line-height: 28px; }
-  .shapes { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 16px; background: var(--s1); }
-  .shapes button { flex: 1 1 30%; min-height: 44px; padding: 8px; border-radius: 12px; background: transparent; color: var(--text2); font-size: 14px; line-height: 20px; font-weight: 600; transition: transform 160ms var(--out), background-color 150ms ease, color 150ms ease; }
-  .shapes button[aria-checked="true"] { background: var(--s3); color: var(--text); }
-  .shapes button.long { flex-basis: 45%; }
-
-  /* Lists */
-  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-  .row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms var(--out), opacity 150ms ease; }
-  .row.gone { grid-template-rows: 0fr; opacity: 0; }
-  .row > div { overflow: hidden; min-height: 0; }
-  .item { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-width: 0; }
-  .item .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .item .title { font-weight: 500; }
-  .item.played { color: var(--text3); }
-  .item.played .sub { color: var(--text3); }
-  .item.playing { padding: 16px; margin: 4px 1px; border-radius: 16px; background: var(--s1); box-shadow: var(--line); }
-  .item.playing .title { font-size: 18px; line-height: 28px; font-weight: 600; }
-  .dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 9999px; background: var(--accent); }
-  .bar { flex-shrink: 0; width: 96px; height: 4px; border-radius: 9999px; background: var(--s3); overflow: hidden; }
-  .bar div { height: 100%; background: var(--lilac); transform-origin: left; transition: transform 1000ms linear; }
-  .progress { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--text2); }
-  .err { color: var(--err); }
-  .song { margin: 0 -8px; padding: 12px 8px; border-radius: 12px; cursor: pointer; }
-  .song input[type=checkbox] { flex-shrink: 0; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
-  .tag { flex-shrink: 0; font-size: 12px; line-height: 16px; font-weight: 600; padding: 4px 8px; border-radius: 8px; background: var(--s2); color: var(--accent); }
-  .section-title { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text2); padding: 24px 0 8px; }
-  .enter { transition: opacity 250ms var(--out), transform 250ms var(--out); }
-  @starting-style { .enter { opacity: 0; transform: translateY(8px); } }
-
-  /* Library */
-  .find { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 4px 0 12px; border-radius: 12px; background: var(--s1); box-shadow: var(--line); color: var(--text3); }
-  .find input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); outline: none; }
-  .find input::-webkit-search-cancel-button { display: none; }
-  .hint { padding-top: 12px; font-size: 14px; line-height: 20px; color: var(--text2); }
-
-  /* Jam */
-  .qr { flex-shrink: 0; width: 120px; height: 120px; border-radius: 12px; background: #fff; }
-  .code { font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: 0.04em; }
-  .initial { flex-shrink: 0; width: 32px; height: 32px; border-radius: 9999px; background: var(--s2); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; }
-
-  /* Toast */
-  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 10; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; min-height: 60px; border-radius: 16px; background: var(--s2); box-shadow: var(--line), 0 12px 32px rgba(0, 0, 0, 0.5);
-    transition: transform 300ms var(--out), opacity 300ms var(--out); }
-  #toast.out { opacity: 0; transform: translateY(16px) scale(0.97); pointer-events: none; transition-duration: 150ms; }
-  #toastText { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; }
-
-  nav.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 8px max(16px, env(safe-area-inset-bottom)); background: var(--s1); }
-  nav.tabs button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; background: none; color: var(--text3); font-size: 12px; line-height: 16px; font-weight: 500; }
-  nav.tabs button[aria-current="page"] { color: var(--text); font-weight: 600; }
-  svg { flex-shrink: 0; }
-
-  @media (prefers-reduced-motion: reduce) {
-    button:active:not(:disabled), a:active { transform: none; }
-    .menu, .enter { transition: opacity 150ms ease; }
-    @starting-style { .menu, .enter { transform: none; } }
-    .row { transition: opacity 150ms ease; }
-    #toast, #toast.out { transform: none; }
-    .strip .fill, .strip .playhead, .bar div { transition: none; }
-  }
-</style>
+<link rel="stylesheet" href="/web/app.css">
+<link rel="apple-touch-icon" href="/web/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="mydj">
 </head>
 <body>
 <header class="top">
@@ -228,7 +102,7 @@
   <section class="view" id="vJam" aria-label="Jam" hidden>
     <div class="head">
       <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
-        <h1>Jam</h1>
+        <h1 id="jamTitle">Jam</h1>
         <p class="sub num" id="jamSub">No jam running</p>
       </div>
       <button class="btn" id="jamEnd" hidden>End jam</button>
@@ -238,6 +112,15 @@
       <p style="color: var(--text2)">Friends scan your code and add any songs they like. mydj fits them into tonight's set shape, so nobody's songs always go first.</p>
       <button class="btn main" id="jamStart">Start a jam</button>
     </div>
+    <form class="card" id="jamJoin" style="margin-top: 16px">
+      <h2 style="font-size: 20px; line-height: 28px; font-weight: 600">Join a friend's jam</h2>
+      <p style="color: var(--text2)">Can't scan their code? Type the six letters and numbers under it.</p>
+      <div style="display: flex; gap: 8px">
+        <input class="field num" id="joinCode" inputmode="text" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="6" placeholder="e.g. wdtqds" aria-label="Jam code" style="flex: 1; min-width: 0; letter-spacing: 0.08em">
+        <button class="btn main">Join</button>
+      </div>
+      <p class="sub err" id="joinMsg" hidden></p>
+    </form>
     <div id="jamLive" hidden>
       <div class="card enter" style="flex-direction: row; align-items: center">
         <img class="qr" id="jamQr" alt="">
@@ -246,7 +129,7 @@
           <span class="code num" id="jamCode"></span>
           <div style="display: flex; flex-wrap: wrap; gap: 8px">
             <button class="btn small" id="jamShare">Share link</button>
-            <a class="btn small" id="jamAdd">Add your songs</a>
+            <button class="btn small" id="jamAdd">Add your songs</button>
           </div>
         </div>
       </div>
@@ -281,6 +164,7 @@
 </div>
 
 <script src="/web/library.js"></script>
+<script src="/web/names.js"></script>
 <script src="/web/order.js"></script>
 <script src="/web/mix.js"></script>
 <script src="/web/beats.js"></script>
@@ -288,17 +172,9 @@
 const $ = id => document.getElementById(id);
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-// "Burna Boy - Last Last [7EgcG5Jy-yI].m4a" -> title "Last Last", artist "Burna Boy".
-function songName(t) {
-  // Also drops "[Official Music Video]", "(Audio)", site tags like "(JustNaija.com)" and copy numbers like "(1)".
-  const n = String(t.title).replace(/\.[a-z0-9]{2,4}$/i, "").replace(/\[[\w-]{8,}\]/g, "").replace(/_+/g, " ")
-    .replace(/[[(](?:[^\])]*\b(?:official|audio|video|visuali[sz]er|lyrics?)\b[^\])]*|\s*\d+\s*|[^\])]*\.(?:com|net|ng)\b[^\])]*)[\])]/gi, "")
-    .replace(/\s+/g, " ").trim();
-  const i = n.indexOf(" - ");
-  return i > 0 ? { title: n.slice(i + 3).trim(), artist: n.slice(0, i).trim() } : { title: n, artist: "" };
-}
 // Draws only when the markup changed, so a 2-second refresh doesn't reset what you're touching.
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
+const jamName = host => `${host[0].toUpperCase()}${host.slice(1)}'s jam`;
 const STAGE = { queued: "Waiting its turn", analysing: "Listening to it", planned: "Splitting it into parts", finishing: "Almost ready" };
 const getting = t => STAGE[t.status] ?? "Getting it ready";
 
@@ -381,14 +257,16 @@ function tick() {
   if (!st.running || !st.current) {
     $("strip").hidden = true;
     const n = order.length;
-    $("nowTitle").textContent = window.jamSongs ? `Jam ${window.jamCode}` : n ? "Ready to mix" : "Nothing in the set yet";
+    $("nowTitle").textContent = window.jam ? jamName(window.jam.host) : n ? "Ready to mix" : "Nothing in the set yet";
     $("nowArtist").textContent = n ? `${plural(n, "song")} in tonight's set, about ${plural(minutes(order), "minute")}.`
       : window.jamSongs ? "Waiting for friends to add songs." : "Tick songs in your library to build tonight's set.";
     const said = $("mixNow").textContent;  // why Play did nothing, from mix.js
     $("nowNext").textContent = said && said !== "Stopped." ? said : "";
+    lockScreen(st);
     return;
   }
   const cur = st.current, name = songName(cur.t), dur = playable(cur.t), pos = st.posAt(cur, now);
+  lockScreen(st, cur, pos, dur);
   $("nowTitle").textContent = name.title;
   $("nowArtist").textContent = name.artist;
   $("strip").hidden = false;
@@ -406,6 +284,32 @@ function tick() {
   $("nowNext").textContent = (st.paused ? "Paused. " : "") + line;
 }
 setInterval(() => document.hidden || tick(), 250);
+
+// ---------- lock screen ----------
+// What the phone shows on its lock screen and in Control Center, and what its buttons do.
+const media = navigator.mediaSession;
+let onLock = null, lockSecond = -1;
+function lockScreen(st, cur, pos, dur) {
+  if (!media) return;
+  const id = st.running && cur ? cur.t.id : null;
+  if (id !== onLock) {
+    onLock = id;
+    const n = cur && songName(cur.t);
+    media.metadata = n ? new MediaMetadata({ title: n.title, artist: n.artist || "mydj", album: window.jam ? jamName(window.jam.host) : "mydj",
+      artwork: [{ src: "/web/icon-512.png", sizes: "512x512", type: "image/png" }] }) : null;
+  }
+  media.playbackState = !st.running ? "none" : st.paused ? "paused" : "playing";
+  if (cur && dur > 0 && Math.floor(pos) !== lockSecond) {
+    lockSecond = Math.floor(pos);
+    try { media.setPositionState({ duration: dur, position: Math.min(Math.max(pos, 0), dur), playbackRate: 1 }); } catch {}
+  }
+}
+const onLockButton = (action, fn) => { try { media?.setActionHandler(action, fn); } catch {} };  // not every phone has every button
+onLockButton("play", () => mixState().paused ? $("mixPause").click() : !mixState().running && $("bPlay").click());
+onLockButton("pause", () => mixState().running && !mixState().paused && $("mixPause").click());
+onLockButton("nexttrack", () => mixState().running && $("mixSkip").click());
+onLockButton("stop", () => $("bStop").click());
+for (const a of ["previoustrack", "seekbackward", "seekforward", "seekto"]) onLockButton(a, null);  // a mix can't jump around
 
 // ---------- set ----------
 let setEditing = false;
@@ -502,7 +406,8 @@ function drawLibrary() {
   $("libCount").textContent = jam ? "" : `${inSet} in tonight's set`;
   $("qClear").hidden = !q;
   $("libEdit").hidden = !tracks.length;
-  $("libHint").textContent = jam ? "You're hosting a jam: songs you add go to the jam." : tracks.length ? "Tick a song to put it in tonight's set." : "";
+  $("libHint").textContent = jam ? `You're hosting ${jamName(window.jam.host)}: add your songs to it, or find new ones for it above.`
+    : tracks.length ? "Tick a song to put it in tonight's set." : "";
 
   // YouTube results
   const showYt = yt.q && yt.q === q && yt.jam === (window.jamCode ?? "") && (yt.busy || yt.results.length || yt.note);
@@ -544,10 +449,14 @@ function drawLibrary() {
     const status = err ? `<span class="sub err">${esc(t.error ? "Couldn't prepare this song." : "Something went wrong with this song.")}</span>`
       : t.status !== "ready" ? `<span class="progress"><span>${getting(t)}</span></span>`
       : `<span class="sub clip">${esc(n.artist || " ")}</span>`;
+    // Hosting a jam: the set is the jam's songs, so each of yours can be added to it instead of ticked.
+    const toJam = !jam || libEditing || t.status !== "ready" ? ""
+      : window.jamBy.has(t.id) ? '<button class="btn small" disabled>In the jam</button>'
+      : `<button class="btn small" data-jamadd="${t.id}">Add to jam</button>`;
     return `<li><label class="item song">
-      <input type="checkbox" data-tick="${t.id}" ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok && !jam ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">
+      ${jam ? "" : `<input type="checkbox" data-tick="${t.id}" ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
       <div class="text"><span class="title clip">${esc(n.title)}</span>${status}</div>
-      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${del}</label></li>`;
+      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}${del}</label></li>`;
   }).join(""));
 
   const none = q && !link && !mine.length;
@@ -564,8 +473,14 @@ $("songs").onchange = e => {
   savePicks(); showSetlist(); drawLibrary(); drawSet();
 };
 $("songs").onclick = async e => {
-  const ask = e.target.closest("button[data-ask]"), del = e.target.closest("button[data-del]");
-  if (ask || del) e.preventDefault();  // a button inside the label would tick the box too
+  const ask = e.target.closest("button[data-ask]"), del = e.target.closest("button[data-del]"), add = e.target.closest("button[data-jamadd]");
+  if (ask || del || add) e.preventDefault();  // a button inside the label would tick the box too
+  if (add) {
+    add.disabled = true;
+    const r = await post(`/api/jams/${window.jamCode}/songs`, { id: add.dataset.jamadd });
+    if (!r.ok) toast((await r.json().catch(() => ({}))).detail ?? "Couldn't add it to the jam.");
+    return refresh();
+  }
   if (ask) { confirmDelete = ask.dataset.ask; return drawLibrary(); }
   if (!del) return;
   const id = del.dataset.del, st = mixState();
@@ -593,16 +508,16 @@ $("onWay").onclick = e => {
 // ---------- jam ----------
 function drawJam() {
   const jam = window.jam;
-  $("jamIdle").hidden = !!jam;
+  $("jamIdle").hidden = $("jamJoin").hidden = !!jam;
   $("jamLive").hidden = $("jamEnd").hidden = !jam;
   $("jamStart").disabled = !me;
+  $("jamTitle").textContent = jam ? jamName(jam.host) : "Jam";
   if (!me) $("jamSub").textContent = "Jams need sign-in";
   if (!jam) { if (me) $("jamSub").textContent = "No jam running"; return; }
   if ($("jamCode").textContent !== jam.code) {
     $("jamCode").textContent = jam.code;
     $("jamQr").src = `/api/jams/${jam.code}/qr.svg?base=${encodeURIComponent(location.origin)}`;
-    $("jamQr").alt = `QR code to join jam ${jam.code}`;
-    $("jamAdd").href = `/jam/${jam.code}`;
+    $("jamQr").alt = `QR code to join ${jamName(jam.host)}`;
   }
   $("jamSub").textContent = jam.guests.length || jam.songs.length
     ? `${plural(jam.guests.length, "friend")} joined, ${plural(jam.songs.length, "song")} added` : "Waiting for friends to join";
@@ -614,6 +529,16 @@ function drawJam() {
   }).join("") : '<li class="hint">Waiting for friends to add songs.</li>');
 }
 $("jamStart").onclick = async () => { await post("/api/jams"); refresh(); };
+$("jamAdd").onclick = () => showTab("vLib");  // the host adds from their own library, in the app
+$("jamJoin").onsubmit = async e => {
+  e.preventDefault();
+  const code = $("joinCode").value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const say = text => { $("joinMsg").textContent = text; $("joinMsg").hidden = !text; };
+  if (!/^[a-z0-9]{6}$/.test(code)) return say("Jam codes are six letters and numbers.");
+  const r = await fetch(`/api/jams/${code}/exists`);
+  if (!r.ok) return say("No jam with that code is running. Check it with your friend.");
+  location.href = `/jam/${code}`;
+};
 let endAsked = false;
 $("jamEnd").onclick = async () => {
   if (mixState().running) return toast("Stop the mix first, then end the jam.");

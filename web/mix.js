@@ -12,6 +12,9 @@
   // The beat layer stays out of a song that already peaks past +3.5 dB after its
   // boost: it's pushing the soft clipper, and more drums only distort it.
   window.layerFits = t => t.analysis.true_peak == null || t.analysis.true_peak + boostDb(t) <= 3.5;
+  // A drum stem louder than -18 dB already carries the groove (most Afrobeats sit at -11 to -17):
+  // extra percussion, risers and bridge rolls on top of it only clutter it.
+  window.drumsEnough = t => (t.analysis.drums_db ?? -99) > -18;
   // Bars a transition runs after the exit downbeat.
   const tail = (style, blendBars) => ({ blend: blendBars, reset: 4, fade: 8 })[style];
   // Bars a song takes to ride to (or settle from) a shared tempo. At most 32, and at most a third of the song.
@@ -588,7 +591,7 @@
       ? setlist.steps[i].note.replace(/beat bridge|echo-out/, next.bridge ? "beat bridge" : "echo-out") : setlist.steps[i].note;
     const where = i => !running ? "" : i < currentIdx ? "played · " : i === currentIdx ? "▶ playing · " : i === fixedTo ? "up next (lined up) · " : "";
     $("setlist").innerHTML = setlist.order.map((t, i) =>
-      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${ready(t) ? "" : `preparing · ${t.status} · `}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && !window.jamSongs && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && !layerFits(t) ? " · no beat layer (already very loud)" : ""}</span>` +
+      `<li data-id="${t.id}"${running && i < currentIdx ? ' class=muted' : ""}><b>${esc(name(t))}</b> <span class=muted>${where(i)}${ready(t) ? "" : `preparing · ${t.status} · `}${t.analysis.bpm.toFixed(0)} BPM · ${t.analysis.camelot} · ${genreOf(t)} · energy ${Math.round(setlist.energy.get(t.id) * 100)}${running && i >= currentIdx && !window.jamSongs && excluded.has(t.id) ? " · unticked, but already playing or lined up" : ""}${$("beatsOn").checked && (!layerFits(t) || drumsEnough(t)) ? ` · no beat layer (${drumsEnough(t) ? "its own drums are enough" : "already very loud"})` : ""}</span>` +
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
@@ -638,7 +641,7 @@
     if (!running || !current) return;
     const now = ctx.currentTime, cur = current, pos = posAt(cur, now);
     let line = `Playing: ${name(cur.t)} (${bpmAt(cur, now).toFixed(1)} BPM) at ${fmt(pos)}`;
-    if ($("beatsOn").checked && !layerFits(cur.t)) line += " · beat layer resting (this song is already very loud)";
+    if ($("beatsOn").checked && (!layerFits(cur.t) || drumsEnough(cur.t))) line += ` · beat layer resting (${drumsEnough(cur.t) ? "its own drums are enough" : "this song is already very loud"})`;
     if (next) {
       line += now < next.tRide
         ? ` · Next: ${name(next.B.t)} (${next.B.t.analysis.bpm} BPM), ${next.bridge ? "beat bridge" : { blend: "tempo ride", reset: "echo-out", fade: "crossfade" }[next.style]} starts in ${fmt(next.tRide - now)}`

@@ -228,7 +228,8 @@
   // Schedule every 16th step of deck d's grid that falls in [from, to).
   function scheduleSteps(st, d, from, to) {
     const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
-    if (a.groove === false || !kit || !layerFits(d.t)) return; // no steady beat, no kit for this genre, or already too loud
+    // No steady beat, no kit for this genre, already too loud, or its own drums are enough.
+    if (a.groove === false || !kit || !layerFits(d.t) || drumsEnough(d.t)) return;
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
     // Start a little early, because a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);
@@ -264,12 +265,15 @@
     const g = ctx.createGain(); g.connect(bridgeBus);
     const tone = ctx.createBiquadFilter(); tone.type = "lowpass"; tone.connect(g);
     tone.frequency.setValueAtTime(4000, t0); tone.frequency.exponentialRampToValueAtTime(18000, times[8]);
+    // Strong drums of its own: just those, up to one beat of silence before the drop. Otherwise the kit,
+    // a snare roll and a riser build it up.
+    const plain = drumsEnough(song), stopAt = times[plain ? 15 : 14];
     const src = track(ctx.createBufferSource()), e = ctx.createGain();
     src.buffer = drums.buf;
-    e.gain.setValueAtTime(drums.gain, t0); e.gain.setValueAtTime(drums.gain, times[14] - 0.03); e.gain.linearRampToValueAtTime(0, times[14]);
-    src.connect(e).connect(tone); src.start(t0, drums.beats[0], times[14] - t0 + 0.05);
+    e.gain.setValueAtTime(drums.gain, t0); e.gain.setValueAtTime(drums.gain, stopAt - 0.03); e.gain.linearRampToValueAtTime(0, stopAt);
+    src.connect(e).connect(tone); src.start(t0, drums.beats[0], stopAt - t0 + 0.05);
     out = g;
-    for (let k = 0; k < 64; k++) {
+    for (let k = 0; k < 64 && !plain; k++) {
       const t = at16(k), beat = k >> 2, step = k % 16;
       if (beat >= 8 && beat < 14)
         for (const p of kit.parts) if (p.min <= 35 && p.hits[step] != null) play(song, p.sound, t, p.hits[step] * 0.6);
@@ -278,7 +282,7 @@
       if (roll) SOUNDS.snare(t, 0.3 + 0.6 * (k - 48) / 12);
       if (beat === 14) SOUNDS.snare(t + (at16(k + 1) - t) / 2, 0.3 + 0.6 * (k - 47.5) / 12);
     }
-    riser(times[12], times[15], 0.8, false);
+    if (!plain) riser(times[12], times[15], 0.8, false);
     SOUNDS.boom(times[16], 0.5);
     out = bus;
     return { tIn: times[16], stop: () => { try { src.stop(); } catch {} g.disconnect(); } };
@@ -303,7 +307,7 @@
 
     // A riser into each groove swap (bar 9 of a blend) or into the drop after an echo-out.
     const m = st.next;
-    if (m && !m.bridge && !risers.has(m) && settings.amount >= 20) {
+    if (m && !m.bridge && !risers.has(m) && settings.amount >= 20 && !(drumsEnough(m.A.t) && drumsEnough(m.B.t))) {
       const bar = m.style === "blend" ? 240 / m.A.s.meet : 240 / (m.A.t.analysis.bpm * m.A.s.rout);
       const hit = m.style === "blend" ? m.tSwap : m.tIn;
       if (hit - 4 * bar > now) { riser(hit - 4 * bar, hit, 0.5 + settings.amount / 200); risers.add(m); }

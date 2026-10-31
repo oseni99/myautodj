@@ -2,45 +2,70 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auto-DJ sign in</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#181818">
+<meta name="color-scheme" content="dark">
+<title>Sign in · mydj</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/web/app.css">
+<link rel="apple-touch-icon" href="/web/apple-touch-icon.png">
 <style>
-  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 360px; background: #fff; color: #111; }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  label { display: block; margin: 8px 0; }
-  input { display: block; width: 100%; box-sizing: border-box; padding: 6px; font-size: 16px; margin-top: 2px; }
-  button { margin: 8px 2px 0 0; padding: 6px 14px; font-size: 15px; }
-  .muted { color: #777; font-size: 12px; }
-  .err { color: #b00; }
-  [hidden] { display: none; }
+  main { display: flex; flex-direction: column; justify-content: center; padding-top: 24px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .wrap { width: 100%; max-width: 400px; margin: 0 auto; display: flex; flex-direction: column; gap: 32px; }
+  .logo { width: 64px; height: 64px; border-radius: 16px; }
+  .intro h1 { font-size: 30px; line-height: 36px; font-weight: 600; }
+  .intro p { margin-top: 8px; color: var(--text2); }
+  form { display: flex; flex-direction: column; gap: 16px; }
+  label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text2); }
+  .field { width: 100%; }
+  #go { min-height: 48px; font-size: 16px; }
+  .switch { align-self: center; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: none; color: var(--text2); font-weight: 500; }
+  #msg { min-height: 20px; }
+  #msg.err { color: var(--err); }
 </style>
 </head>
 <body>
-<h1>Auto-DJ</h1>
-<form id="form">
-  <label>Username <input id="name" autocomplete="username" autocapitalize="none" required></label>
-  <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-  <label id="inviteRow" hidden>Invite code <input id="invite" autocapitalize="none"></label>
-  <button id="go">Sign in</button>
-  <p class="muted"><a href="#" id="switch">New here? Sign up</a></p>
-  <p id="msg" class="err"></p>
-</form>
+<main>
+  <div class="wrap">
+    <div class="intro">
+      <img class="logo" src="/web/icon-512.png" alt="" width="64" height="64">
+      <h1 id="heading" style="margin-top: 24px">Welcome back</h1>
+      <p id="lead">Sign in to play your mix.</p>
+    </div>
+    <form id="form">
+      <label>Username <input class="field" id="name" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+      <label>Password <input class="field" id="password" type="password" autocomplete="current-password" required></label>
+      <label id="inviteRow" hidden>Invite word <input class="field" id="invite" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <button class="btn main" id="go">Sign in</button>
+      <p id="msg" class="sub" role="status" aria-live="polite"></p>
+    </form>
+    <button class="switch" id="switch" type="button">New here? Create an account</button>
+  </div>
+</main>
 <script>
 const $ = id => document.getElementById(id);
+const next = new URLSearchParams(location.search).get("next") ?? "";
 let signingUp = false;
-$("switch").onclick = e => {
-  e.preventDefault();
-  signingUp = !signingUp;
-  $("inviteRow").hidden = !signingUp;
-  $("go").textContent = signingUp ? "Sign up" : "Sign in";
-  $("switch").textContent = signingUp ? "Have an account? Sign in" : "New here? Sign up";
-  $("password").autocomplete = signingUp ? "new-password" : "current-password";
-};
-const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "err" : "muted"; };
+function mode(up) {
+  signingUp = up;
+  $("inviteRow").hidden = !up;
+  $("invite").required = up;
+  $("go").textContent = up ? "Create account" : "Sign in";
+  $("heading").textContent = up ? "Join mydj" : "Welcome back";
+  $("lead").textContent = up ? "You need the invite word from whoever asked you here."
+    : next.startsWith("/jam/") ? "Sign in to join your friend's jam." : "Sign in to play your mix.";
+  $("switch").textContent = up ? "Have an account? Sign in" : "New here? Create an account";
+  $("password").autocomplete = up ? "new-password" : "current-password";
+  say("");
+}
+mode(false);
+$("switch").onclick = () => mode(!signingUp);
+const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "sub err" : "sub"; };
 $("form").onsubmit = async e => {
   e.preventDefault();
-  const body = { name: $("name").value, password: $("password").value, invite: $("invite").value,
-    next: new URLSearchParams(location.search).get("next") ?? "" };
+  const body = { name: $("name").value, password: $("password").value, invite: $("invite").value, next };
   // Greyed out until the answer comes, so a second tap can't sign up the same name twice.
   $("go").disabled = true; $("switch").hidden = true;
   say(signingUp ? "Creating your account…" : "Signing in…");
@@ -53,7 +78,7 @@ $("form").onsubmit = async e => {
     const detail = (await r.json().catch(() => ({}))).detail;
     say(typeof detail === "string" ? detail : "Fill in every field.", true);
   } catch {
-    say("Couldn't reach the app. Check your connection and try again.", true);
+    say("Couldn't reach mydj. Check your connection and try again.", true);
   } finally {
     clearTimeout(slow);
     $("go").disabled = false; $("switch").hidden = false;

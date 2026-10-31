@@ -125,3 +125,10 @@ def test_same_video_can_be_queued_for_library_and_jam(server, jam, monkeypatch):
     assert [s['id'] for s in server._jams[code]['songs']] == [tid]
     assert [s['jam'] for s in b.get('/api/youtube/downloads').json()] == ['']
     assert [s['jam'] for s in b.get('/api/youtube/downloads', params={'jam': code}).json()] == [code]
+
+
+def test_a_typed_code_finds_a_running_jam(server, jam):
+    a, b, code = jam
+    assert b.get(f"/api/jams/{code.upper()}/exists").json() == {"host": "ann"}, "found, whatever the case typed"
+    a.delete(f"/api/jams/{code}")
+    assert b.get(f"/api/jams/{code}/exists").status_code == 404, "an ended jam isn't found"

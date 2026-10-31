@@ -55,7 +55,8 @@ USERS = DATA / "users.json"
 _users_lock = threading.Lock()
 storage.ensure(USERS)
 _users: dict[str, dict] = json.loads(USERS.read_text()) if USERS.exists() else {}
-OPEN = {"/login", "/api/login", "/api/signup", "/api/logout"}
+OPEN = {"/login", "/api/login", "/api/signup", "/api/logout",
+        "/web/app.css", "/web/icon-512.png", "/web/apple-touch-icon.png"}  # the sign-in page's look
 
 
 def _save_users() -> None:
@@ -598,6 +599,16 @@ def end_jam(code: str, request: Request):
     return {"ended": code}
 
 
+@app.get("/api/jams/{code}/exists")
+def jam_exists(code: str, request: Request):
+    """For joining by typing the code: whose jam it is, or 404 when no such jam is running."""
+    _signed_in_user(request)
+    jam = _live_jam(code.lower())
+    if not jam:
+        raise HTTPException(404, "No jam with that code is running.")
+    return {"host": jam["host"]}
+
+
 @app.get("/api/jams/{code}")
 def jam_state(code: str, request: Request):
     """What a guest sees: whose jam, what's playing, and their own songs with their progress."""
@@ -778,7 +789,7 @@ def _signed_in(name: str, next: str = "") -> JSONResponse:
 def signup(req: Account):
     name = req.name.strip().lower()
     if not INVITE or not hmac.compare_digest(req.invite.encode(), INVITE.encode()):
-        raise HTTPException(403, "That invite code isn't right.")
+        raise HTTPException(403, "That invite word isn't right.")
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", name):
         raise HTTPException(400, "Usernames are up to 32 letters, numbers, - or _.")
     if len(req.password) < 6:

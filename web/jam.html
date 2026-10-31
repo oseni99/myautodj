@@ -2,102 +2,192 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auto-DJ jam</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#181818">
+<meta name="color-scheme" content="dark">
+<title>Jam · mydj</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/web/app.css">
+<link rel="apple-touch-icon" href="/web/apple-touch-icon.png">
 <style>
-  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; max-width: 600px; background: #fff; color: #111; }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  h2 { font-size: 15px; margin: 20px 0 8px; }
-  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
-  td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
-  ul { padding-left: 18px; }
-  li { margin: 4px 0; }
-  input { padding: 6px; font-size: 16px; box-sizing: border-box; }
-  button { margin: 2px; padding: 4px 10px; }
-  .big { font-size: 15px; }
-  .muted { color: #777; font-size: 12px; }
-  .err { color: #b00; }
-  #ytForm { display: flex; gap: 4px; }
-  #ytQ { flex: 1; min-width: 0; }
-  [hidden] { display: none; }
+  main { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--text2); text-decoration: none; font-weight: 500; }
+  .now { padding: 16px; border-radius: 16px; background: var(--s1); box-shadow: var(--line); display: flex; align-items: center; gap: 12px; }
 </style>
 </head>
 <body>
-<h1 id="whose">Jam</h1>
-<div id="jam">
-  <p id="now" class="big"></p>
+<header class="top">
+  <a class="back" href="/"><svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M165.66,202.34a8,8,0,0,1-11.32,11.32l-80-80a8,8,0,0,1,0-11.32l80-80a8,8,0,0,1,11.32,11.32L91.31,128Z"/></svg>mydj</a>
+</header>
+<main>
+  <div class="head">
+    <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
+      <h1 id="whose">Jam</h1>
+      <p class="sub" id="sub">Loading…</p>
+    </div>
+  </div>
 
-  <h2>Add songs</h2>
-  <form id="ytForm"><input id="ytQ" placeholder="Song name, or a playlist link"> <button>Search</button></form>
-  <p class="muted">YouTube search, or paste a YouTube, Spotify or Apple Music playlist link. The DJ fits every song into the set.</p>
-  <div id="ytResults"></div>
+  <div id="jam" hidden>
+    <div class="now" aria-live="polite">
+      <span class="dot" id="nowDot" hidden></span>
+      <div class="text" style="display: flex; flex-direction: column; min-width: 0">
+        <span class="sub">Playing now</span>
+        <span class="title clip" id="now" style="font-size: 18px; line-height: 28px; font-weight: 600"></span>
+      </div>
+    </div>
 
-  <details id="library">
-    <summary>Add from my library</summary>
-    <input id="libFilter" placeholder="Filter" style="width:100%; margin-top:8px">
-    <table><tbody id="libRows"></tbody></table>
-  </details>
+    <h2 class="section-title">Add songs</h2>
+    <form class="find" id="find" role="search">
+      <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>
+      <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new ones on YouTube">
+    </form>
+    <p class="hint">Add any songs you like. mydj fits everyone's songs into the set, so nobody's always go first.</p>
 
-  <h2>Your songs</h2>
-  <ul id="mine"></ul>
-</div>
-<p id="ended" class="big" hidden>This jam has ended.</p>
+    <div id="ytBox" hidden>
+      <h2 class="section-title" id="ytTitle">On YouTube</h2>
+      <div id="ytAll"></div>
+      <ul class="list" id="ytList"></ul>
+    </div>
+    <div id="findBox" style="padding-top: 16px" hidden><button class="btn main" id="findYt"></button></div>
+
+    <h2 class="section-title">Your songs in this jam</h2>
+    <ul class="list" id="mine" aria-live="polite"></ul>
+
+    <h2 class="section-title">From your library</h2>
+    <ul class="list" id="library"></ul>
+  </div>
+
+  <div class="card" id="ended" style="align-items: flex-start" hidden>
+    <h2 style="font-size: 20px; line-height: 28px; font-weight: 600">This jam has ended</h2>
+    <p style="color: var(--text2)">Songs you added from your library are still in it. Ask your friend for a new code to join again.</p>
+    <a class="btn main" href="/">Back to mydj</a>
+  </div>
+</main>
+
+<div id="toast" class="out" role="status" aria-live="polite"><span id="toastText"></span></div>
+
+<script src="/web/names.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-window.jamCode = location.pathname.split("/")[2];  // youtube.js adds to this jam instead of your library
-let state = null, library = [];
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
+const jamName = host => `${host[0].toUpperCase()}${host.slice(1)}'s jam`;
+const code = location.pathname.split("/")[2];
+let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set();
+let toastTimer;
+const toast = text => { $("toastText").textContent = text; $("toast").classList.remove("out"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.add("out"), 3000); };
+const query = () => $("q").value.trim();
+const isLink = q => /^https?:\/\//i.test(q);
 
 function ended() {
-  $("jam").hidden = true; $("ended").hidden = false; $("whose").textContent = "Jam";
+  $("jam").hidden = true; $("ended").hidden = false;
+  $("whose").textContent = state ? jamName(state.host) : "Jam";
+  $("sub").textContent = "Ended";
   clearInterval(timer);
 }
 
 async function refresh() {
-  const r = await fetch(`/api/jams/${jamCode}`);
+  const r = await fetch(`/api/jams/${code}`);
   if (r.status === 404) return ended();
-  if (!r.ok) { $("now").innerHTML = `<span class=err>${esc((await r.json()).detail ?? "Couldn't load the jam.")}</span>`; return; }
+  if (!r.ok) { $("sub").textContent = (await r.json().catch(() => ({}))).detail ?? "Couldn't load the jam."; return; }
   state = await r.json();
-  $("whose").textContent = `${state.host}'s jam`;
-  $("now").textContent = state.now ? `Playing now: ${state.now}` : "Nothing playing yet.";
-  const label = s => s === "ready" ? "ready" : s === "error" ? "couldn't be prepared" : "preparing";
-  const dl = d => d.status === "error" ? "couldn't download" : d.status === "downloading" ? `downloading ${Math.round(d.progress * 100)}%` : "downloading";
-  $("mine").innerHTML = [
-    ...state.downloading.map(d => `<li class="${d.status === "error" ? "err" : ""}">${esc(d.title)} <span class=muted>· ${dl(d)}</span></li>`),
-    ...state.songs.map(s => `<li class="${s.status === "error" ? "err" : ""}">${esc(s.title)} <span class=muted>· ${label(s.status)}${s.from_library ? " · from your library" : ""}</span></li>`),
-  ].join("") || "<li class=muted>None yet.</li>";
-  showLibrary();
+  document.title = `${jamName(state.host)} · mydj`;
+  $("whose").textContent = jamName(state.host);
+  $("jam").hidden = false;
+  const mine = state.songs.length + state.downloading.length;
+  $("sub").textContent = mine ? `You've added ${mine} ${mine === 1 ? "song" : "songs"}` : "You're in. Add some songs.";
+  $("now").textContent = state.now ? songName({ title: state.now }).title : `Nothing yet. ${state.host[0].toUpperCase()}${state.host.slice(1)} starts the mix.`;
+  $("nowDot").hidden = !state.now;
+  drawMine(); drawLibrary(); drawYt();
 }
 
-let shown = "";
-function showLibrary() {
-  const added = new Set(state?.songs.map(s => s.id)), q = $("libFilter").value.toLowerCase();
-  const key = [...added, q, library.length].join();
-  if (key === shown) return;  // redrawn only on a change, so a tap never lands mid-redraw
-  shown = key;
-  $("libRows").innerHTML = library.filter(t => t.status === "ready" && t.title.toLowerCase().includes(q)).map(t =>
-    `<tr><td style="width:80px">${added.has(t.id) ? "<button disabled>Added</button>" : `<button data-id="${t.id}">Add</button>`}</td>
-     <td>${esc(t.title.replace(/\.[^.]+$/, ""))}</td></tr>`).join("") || "<tr><td class=muted>No ready songs in your library.</td></tr>";
-  for (const b of $("libRows").querySelectorAll("button[data-id]")) b.onclick = async () => {
-    b.disabled = true;
-    const r = await fetch(`/api/jams/${jamCode}/songs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.id }) });
-    if (r.status === 404 && (await r.json()).detail === "This jam has ended.") return ended();
-    refresh();
-  };
+const STATUS = { ready: "Ready. It's in the jam.", error: "Couldn't prepare this song." };
+function drawMine() {
+  const downloading = state.downloading.map(d => `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(d).title)}</span>
+    ${d.status === "error" ? '<span class="sub err">Couldn\'t download it. Try another version.</span>'
+      : `<span class="progress"><span class="bar"><div style="transform: scaleX(${d.status === "downloading" ? d.progress : 0})"></div></span><span class="num">${d.status === "downloading" ? `Downloading ${Math.round(d.progress * 100)}%` : "Finding the audio"}</span></span>`}</div></li>`);
+  const songs = state.songs.map(s => `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(s).title)}</span>
+    <span class="sub ${s.status === "error" ? "err" : ""}">${STATUS[s.status] ?? "Getting it ready"}</span></div></li>`);
+  draw($("mine"), [...downloading, ...songs].join("") || '<li class="hint">None yet.</li>');
 }
-$("library").ontoggle = async () => {
-  if (!$("library").open) return;
-  library = await (await fetch("/api/tracks")).json(); shown = "";
-  showLibrary();
+
+function drawLibrary() {
+  const added = new Set(state.songs.map(s => s.id)), q = query().toLowerCase();
+  const ready = library.filter(t => t.status === "ready" && (!q || isLink(q) || t.title.toLowerCase().includes(q)))
+    .sort((a, b) => songName(a).title.localeCompare(songName(b).title));
+  draw($("library"), ready.map(t => {
+    const n = songName(t);
+    return `<li class="item"><div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div>
+      ${added.has(t.id) ? '<button class="btn small" disabled>In the jam</button>' : `<button class="btn small" data-lib="${t.id}">Add</button>`}</li>`;
+  }).join("") || `<li class="hint">${library.length ? "None of your songs match." : "Songs in your mydj library show up here."}</li>`);
+  $("findBox").hidden = !query() || yt.busy || (yt.q === query() && yt.results.length > 0);
+  $("findYt").textContent = isLink(query()) ? "Get these songs" : `Find "${query().length > 24 ? query().slice(0, 24) + "…" : query()}" on YouTube`;
+}
+
+function drawYt() {
+  const show = yt.q && yt.q === query() && (yt.busy || yt.results.length || yt.note);
+  $("ytBox").hidden = !show;
+  if (!show) return;
+  $("ytTitle").textContent = yt.busy ? (isLink(yt.q) ? "Reading the playlist…" : "Searching YouTube…") : "On YouTube";
+  const addable = yt.results.filter(r => !r.in_library && !asked.has(r.id));
+  draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
+    + (isLink(yt.q) && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
+  draw($("ytList"), yt.results.map(r => `<li class="item"><div class="text"><span class="title clip">${esc(r.title)}</span>
+    <span class="sub clip">${esc(r.channel ?? "")}${r.duration ? ` · ${fmt(r.duration)}` : ""}</span></div>
+    ${r.in_library || asked.has(r.id) ? '<button class="btn small" disabled>Added</button>' : `<button class="btn small" data-yt="${r.id}">Add</button>`}</li>`).join(""));
+}
+
+async function findOnYouTube() {
+  const q = query();
+  if (!q) return;
+  yt = { q, results: [], note: "", busy: true };
+  drawYt(); drawLibrary();
+  try {
+    const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&jam=${code}`);
+    if (!r.ok) { yt.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
+    yt.results = await r.json();
+    const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
+    if (n) yt.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
+    if (!yt.results.length) yt.note ||= "Nothing found on YouTube. Try other words.";
+  } catch { yt.note = "Couldn't reach mydj. Check your connection and try again."; }
+  finally { yt.busy = false; drawYt(); drawLibrary(); }
+}
+
+async function addFromYouTube(items) {
+  for (const r of items) {
+    asked.add(r.id);
+    drawYt();
+    const res = await post("/api/youtube/download", { id: r.id, title: r.title, jam: code });
+    if (res.status === 404) return ended();
+  }
+  toast(items.length > 1 ? `Adding ${items.length} songs to the jam` : "Adding it to the jam");
+  refresh();
+}
+
+$("q").oninput = () => { drawLibrary(); drawYt(); };
+$("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); };
+$("findYt").onclick = findOnYouTube;
+$("ytList").onclick = e => { const b = e.target.closest("button[data-yt]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.yt)]); };
+$("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && !asked.has(r.id))); };
+$("library").onclick = async e => {
+  const b = e.target.closest("button[data-lib]");
+  if (!b) return;
+  b.disabled = true;
+  const r = await post(`/api/jams/${code}/songs`, { id: b.dataset.lib });
+  if (r.status === 404 && (await r.json().catch(() => ({}))).detail === "This jam has ended.") return ended();
+  toast("Added to the jam");
+  refresh();
 };
-$("libFilter").oninput = showLibrary;
 
-// Not while the tab is hidden, as on the main page.
+// Not while the tab is hidden: each request keeps the cloud app running.
 const timer = setInterval(() => document.hidden || refresh(), 2000);
 document.addEventListener("visibilitychange", () => document.hidden || refresh());
+fetch("/api/tracks").then(r => r.json()).then(t => { library = t; state && drawLibrary(); });
 refresh();
 </script>
-<script src="/web/youtube.js"></script>
 </body>
 </html>
