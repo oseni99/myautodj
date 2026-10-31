@@ -284,7 +284,9 @@
           d.lowCut.frequency.setValueAtTime(from, k(8)); d.lowCut.frequency.exponentialRampToValueAtTime(to, k(8.25));
         };
         B.lowCut.frequency.value = 300;      // B's hats and percussion only, no kick
-        fade(B, "drums", k(0), k(4), 0.7);    // B's percussion creeps in under A's groove
+        // B's percussion creeps in under A's groove. With clashing keys only for the last two
+        // bars, since a drum stem carries a trace of its song's music.
+        fade(B, "drums", k(clash ? 6 : 0), k(clash ? 8 : 4), 0.7);
         if (!clash) fade(B, "other", k(4), k(8), 0.5); // then B's melody
         fade(A, "vocals", vOut0, vOut1, 0);   // A's singer leaves before B's arrives
         cut(A, 10, 300);                      // bass swap on the downbeat, A's kick and bass out
@@ -292,7 +294,7 @@
         cut(B, 300, 10);                      // B's kick and bass in
         fade(B, "drums", k(8), k(8.25), 1);
         fade(B, "bass", k(8), k(8.25), 1);
-        fade(A, "drums", k(8.25), k(12), 0);  // A's hats carry on and fade under B's groove
+        fade(A, "drums", k(8.25), k(clash ? 9 : 12), 0);  // A's hats carry on and fade under B's groove (briefly if the keys clash)
         fade(B, "other", k(8), clash ? k(8.25) : k(10), 1);
         fade(A, "other", clash ? k(7.75) : k(8), clash ? k(8) : k(12), 0);
         fade(B, "vocals", k(clash ? 8 : 12), k(clash ? 8.25 : 12.5), 1);
@@ -372,7 +374,7 @@
     if (now < m.tExit) return `Tempo ride: ${A} easing toward ${target} BPM (now ${bpmAt(m.A, now).toFixed(1)}), key locked. ${B} will start at the same tempo.`;
     const bars = m.A.s.blendBars, bar1 = Math.floor((now - m.tExit) / (240 / m.A.s.meet));
     const n = Math.floor(bar1 * 16 / bars); // stage on the 16-bar scale
-    const what = m.dj ? (n < 4 ? `${B}'s hats and percussion creeping in under ${A}'s groove.`
+    const what = m.dj ? (n < 4 ? (m.clash ? `${B} waits: the keys clash, so its hats come in just before the swap.` : `${B}'s hats and percussion creeping in under ${A}'s groove.`)
       : n < 8 ? `${m.clash ? `${B}'s melody waits (the keys clash)` : `${B}'s melody in`}, ${A}'s vocals leaving at the end of a line. Bass swap at bar ${bars / 2 + 1}.`
       : n < 12 ? (m.clash ? `Swapped on the downbeat: ${B}'s kick, bass, melody and vocals have taken over. ${A}'s hats fading.` : `Bass swapped: ${B}'s kick and bass have taken over. ${A}'s hats and melody fading.`)
       : `${B}'s vocals in.`)
