@@ -384,7 +384,7 @@
   }
 
   // ---------- driver ----------
-  const EARLY_LEAD = 60;
+  const EARLY_LEAD = 90;  // a cold render on the cloud takes ~50 s, so this keeps a margin
   async function startMix(idx, pos) {
     stopMix();
     running = true; currentIdx = idx;
