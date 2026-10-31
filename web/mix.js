@@ -424,6 +424,7 @@
     if (isLast(idx)) endOfSet(current);
     // Transitions are timed from the deck's map, so the next one waits for the render.
     if (fast || early) try { await swapClip(d, s); } catch (e) {
+      if (!running || id !== startId || current !== d) return;
       if (!fast) return failed(e);
       // The song is already playing from its original: let it play out, and the next one starts after it.
       cache.delete(clipKey(s));

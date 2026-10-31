@@ -216,3 +216,24 @@ test('if a song\'s parts fail to download after Play, it plays out and the next 
   await settle();
   assert.equal(p.world.mixState().current?.t.id, 'b');
 });
+
+test('a stopped song failing to load its parts cannot cancel the restarted set completion', async () => {
+  const p = player([song('a')]);
+  const fetch = p.world.fetch;
+  let reject;
+  p.world.fetch = url => url === '/data/a/drums.flac' ? new Promise((_, fail) => { reject = fail; }) : fetch(url);
+  p.element('mixPlay').onclick();
+  await settle();
+  p.element('mixStop').onclick();
+  p.world.tracks = [song('b')];
+  p.world.seen.add('b');
+  p.element('mixPlay').onclick();
+  await settle();
+  reject(new Error('old download failed'));
+  await settle();
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'b');
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  assert.equal(p.world.mixState().running, false);
+});

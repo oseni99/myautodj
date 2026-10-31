@@ -459,20 +459,20 @@ $("libYt").onclick = () => findOnYouTube();
 async function findOnYouTube() {
   const q = query(), jam = window.jamCode ?? "";
   if (!q) return;
-  yt = { q, jam, results: [], note: "", link: isLink(q), busy: true };
+  const search = yt = { q, jam, results: [], note: "", link: isLink(q), busy: true };
   drawLibrary();
   try {
     const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
-    if (!r.ok) { yt.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
+    if (!r.ok) { search.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
     const results = await r.json();
-    if (jam !== (window.jamCode ?? "")) return;
-    yt.results = results;
-    for (const result of yt.results) if (!result.in_library && dl[dlKey(result.id)]?.status === "done") delete dl[dlKey(result.id)];
+    if (yt !== search || jam !== (window.jamCode ?? "")) return;
+    search.results = results;
+    for (const result of search.results) if (!result.in_library && dl[dlKey(result.id)]?.status === "done") delete dl[dlKey(result.id)];
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
-    if (n) yt.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
-    if (!yt.results.length) yt.note ||= "Nothing found on YouTube. Try other words.";
-  } catch { yt.note = "Couldn't reach mydj. Check your connection and try again."; }
-  finally { yt.busy = false; drawLibrary(); }
+    if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
+    if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
+  } catch { search.note = "Couldn't reach mydj. Check your connection and try again."; }
+  finally { if (yt === search) { search.busy = false; drawLibrary(); } }
 }
 
 async function addFromYouTube(items, jam = window.jamCode ?? "") {

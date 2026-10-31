@@ -7,6 +7,7 @@ written, and every bench-* key is deleted at the end. The Mac's results are read
 helper/data/<id>/ (read only). Results also go to cloud/bench-results.json.
 """
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -50,8 +51,16 @@ def stem_stats(tid: str) -> dict:
 def clean_up(tids: list[str]) -> list[str]:
     """Delete the scratch songs; returns every bench-* key left in the bucket."""
     import storage
+    if any(not tid.startswith("bench-") or "/" in tid for tid in tids):
+        raise ValueError("Only scratch song ids can be cleaned up")
     for tid in tids:
-        storage.delete(tid)
+        for prefix in (f"tracks/{tid}/", f"renders/{tid}/"):
+            for page in storage._s3.get_paginator("list_objects_v2").paginate(Bucket=storage.BUCKET, Prefix=prefix):
+                if page.get("Contents"):
+                    result = storage._s3.delete_objects(Bucket=storage.BUCKET,
+                        Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]})
+                    if result.get("Errors"):
+                        raise OSError(f"Scratch deletion failed: {result['Errors']}")
     return [o["Key"] for prefix in ("tracks/bench-", "renders/bench-")
             for page in storage._s3.get_paginator("list_objects_v2").paginate(Bucket=storage.BUCKET, Prefix=prefix)
             for o in page.get("Contents", [])]
@@ -121,6 +130,14 @@ def main():
             out["render"].append({"song": t, "wall": wall, "map_points": len(r["map"]), "out_seconds": r["map"][-1][0]})
             print("render", t, wall, flush=True)
     finally:
-        out["left_in_bucket"] = clean_up.remote(list(bench.values()))
-        Path(__file__).with_name("bench-results.json").write_text(json.dumps(out, indent=1, default=float))
-        print("bench-* keys left in the bucket:", out["left_in_bucket"])
+        failed = sys.exc_info()[0] is not None
+        try:
+            out["left_in_bucket"] = clean_up.remote(list(bench.values()))
+        except Exception as e:
+            out["cleanup_error"] = f"{type(e).__name__}: {e}"
+            if not failed:
+                raise
+        finally:
+            Path(__file__).with_name("bench-results.json").write_text(json.dumps(out, indent=1, default=float))
+        if "left_in_bucket" in out:
+            print("bench-* keys left in the bucket:", out["left_in_bucket"])

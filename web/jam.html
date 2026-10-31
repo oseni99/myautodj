@@ -161,25 +161,33 @@ function drawYt() {
 async function findOnYouTube() {
   const q = query();
   if (!q) return;
-  yt = { q, results: [], note: "", busy: true };
+  const search = yt = { q, results: [], note: "", busy: true };
   drawYt(); drawLibrary();
   try {
     const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&jam=${code}`);
-    if (!r.ok) { yt.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
-    yt.results = await r.json();
+    if (!r.ok) { search.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
+    search.results = await r.json();
+    if (yt !== search) return;
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
-    if (n) yt.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
-    if (!yt.results.length) yt.note ||= "Nothing found on YouTube. Try other words.";
-  } catch { yt.note = "Couldn't reach mydj. Check your connection and try again."; }
-  finally { yt.busy = false; drawYt(); drawLibrary(); }
+    if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
+    if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
+  } catch { search.note = "Couldn't reach mydj. Check your connection and try again."; }
+  finally { if (yt === search) { search.busy = false; drawYt(); drawLibrary(); } }
 }
 
 async function addFromYouTube(items) {
   for (const r of items) {
     asked.add(r.id);
     drawYt();
-    const res = await post("/api/youtube/download", { id: r.id, title: r.title, jam: code });
-    if (res.status === 404) return ended();
+    try {
+      const res = await post("/api/youtube/download", { id: r.id, title: r.title, jam: code });
+      if (res.status === 404) { asked.delete(r.id); return ended(); }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't add this song. Try again.");
+    } catch (e) {
+      asked.delete(r.id);
+      drawYt();
+      return toast(e.message || "Couldn't add this song. Try again.");
+    }
   }
   toast(items.length > 1 ? `Adding ${items.length} songs to ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
   refresh();

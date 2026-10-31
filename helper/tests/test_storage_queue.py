@@ -38,6 +38,7 @@ class FakeS3:
         for o in Delete["Objects"]:
             self.deleted.append(o["Key"])
             self.objects.pop(o["Key"], None)
+        return {}
 
 
 @pytest.fixture
@@ -186,3 +187,28 @@ def test_failed_trash_copy_keeps_the_local_song(storage, monkeypatch):
         storage.delete("a", storage.DATA / "a" / "original.opus")
     assert all(f.exists() for f in files), "failed preservation must leave the local source intact"
     assert not s3.deleted
+
+
+@pytest.mark.parametrize("failed_key", ["tracks/a/meta.json", "renders/a/stretched/k/map.json"])
+def test_partial_bucket_delete_keeps_local_files_and_can_be_retried(storage, monkeypatch, failed_key):
+    s3 = FakeS3({"tracks/a/meta.json": 10, "renders/a/stretched/k/map.json": 5})
+    monkeypatch.setattr(storage, "_s3", s3, raising=False)
+    files = song_files(storage.DATA, "a")
+    delete = s3.delete_objects
+
+    def partial_delete(Bucket, Delete):
+        delete(Bucket, {"Objects": [o for o in Delete["Objects"] if o["Key"] != failed_key]})
+        return {"Errors": [{"Key": failed_key, "Code": "AccessDenied"}]} if any(
+            o["Key"] == failed_key for o in Delete["Objects"]) else {}
+
+    monkeypatch.setattr(s3, "delete_objects", partial_delete)
+    with pytest.raises(OSError, match="AccessDenied"):
+        storage.delete("a", storage.DATA / "a" / "original.opus")
+    assert all(f.exists() for f in files), "partial bucket failure must preserve the local song"
+    assert failed_key in s3.objects
+    assert s3.objects["trash/a/original.opus"] == 10
+
+    monkeypatch.setattr(s3, "delete_objects", delete)
+    storage.delete("a", storage.DATA / "a" / "original.opus")
+    assert not (storage.DATA / "a").exists()
+    assert not any(k.startswith(("tracks/a/", "renders/a/")) for k in s3.objects)

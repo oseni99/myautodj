@@ -193,3 +193,20 @@ def test_a_song_can_be_heard_as_flac_while_it_is_prepared(server, deleted, tmp_p
     r = a.get(f"/api/tracks/{tid}/listen")
     assert r.status_code == 200 and r.headers["content-type"] == "audio/flac" and r.content[:4] == b"fLaC"
     assert a.get("/api/tracks/nosuchsong/listen").status_code == 404
+
+
+def test_failed_storage_cleanup_keeps_the_song_retryable(server, deleted, monkeypatch):
+    a, _ = sign_up(server, "ann")
+    tid = server._import(b"retry deletion", "Retry.opus", "ann")["id"]
+    server._update(tid, status="ready")
+    trash = server._trash
+    def fail(*args):
+        raise OSError("bucket unavailable")
+    monkeypatch.setattr(server, "_trash", fail)
+    with pytest.raises(OSError, match="bucket unavailable"):
+        a.delete(f"/api/tracks/{tid}")
+    assert tid in ids(a)
+    assert tid in json.loads(server.USERS.read_text())["ann"]["songs"]
+    monkeypatch.setattr(server, "_trash", trash)
+    assert a.delete(f"/api/tracks/{tid}").status_code == 200
+    assert tid not in ids(a)

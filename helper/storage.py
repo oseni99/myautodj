@@ -149,7 +149,9 @@ def delete(tid: str, original: Path) -> None:
         for prefix in (f"tracks/{tid}/", f"renders/{tid}/"):
             for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
                 if page.get("Contents"):
-                    _s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]})
+                    result = _s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]})
+                    if result.get("Errors"):
+                        raise OSError(f"R2 deletion failed: {result['Errors']}")
         folder = DATA / tid
         if folder.exists():
             shutil.rmtree(folder)  # selected uploads must find no source once _sending is released

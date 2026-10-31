@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,3 +72,80 @@ def test_a_song_whose_stems_exist_only_needs_finishing(server, monkeypatch):
         time.sleep(0.05)
     assert meta["status"] == "ready", f"song stopped at {meta['status']}: {meta.get('error')}"
     assert fake.calls == ["finish"], f"no second split, got {fake.calls}"
+
+
+@pytest.fixture(scope="module")
+def cloud_worker():
+    spec = importlib.util.spec_from_file_location("mydj_worker_tests", Path(__file__).parents[2] / "cloud" / "worker.py")
+    worker = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = worker
+    spec.loader.exec_module(worker)
+    return worker
+
+
+@pytest.mark.parametrize("failure", [None, "split", "finish"])
+def test_combined_worker_returns_split_fields_and_preserves_them_on_finish_failure(cloud_worker, monkeypatch, failure):
+    calls = []
+    split_result = {"stems": {"drums": "/data/song/drums.flac"}, "stem_seconds": 200.0, "stem_time": 12.0}
+    analysis = {"camelot": "8A"}
+    lookup = ["afrobeats"]
+
+    def split(tid, file):
+        calls.append(("split", tid, file))
+        if failure == "split":
+            raise OSError("split failed")
+        return split_result.copy()
+
+    def finish(tid, file, initial, genres):
+        calls.append(("finish", tid, file, initial, genres))
+        if failure == "finish":
+            raise OSError("hit upload failed")
+        return {"analysis": {**initial, "hits": {}}}
+
+    monkeypatch.setattr(cloud_worker, "split", SimpleNamespace(local=split))
+    monkeypatch.setattr(cloud_worker, "finish", SimpleNamespace(local=finish))
+    if failure == "split":
+        with pytest.raises(OSError, match="split failed"):
+            cloud_worker.split_and_finish.local("song", "song.opus", analysis, lookup)
+        assert calls == [("split", "song", "song.opus")]
+        return
+    result = cloud_worker.split_and_finish.local("song", "song.opus", analysis, lookup)
+    assert calls == [("split", "song", "song.opus"), ("finish", "song", "song.opus", analysis, lookup)]
+    expected = {**split_result, "error": "OSError: hit upload failed"} if failure else {**split_result, "analysis": {**analysis, "hits": {}}}
+    assert result == expected
+
+
+def test_finish_failure_keeps_stems_and_retry_finishes_without_resplitting(server, cloud_worker, monkeypatch):
+    tid = "remote-retry"
+    (server.DATA / tid).mkdir()
+    server._write_meta(tid, {"id": tid, "file": "song.opus", "title": "song", "status": "planned",
+                             "analysis": {"camelot": "8A"}, "genre_lookup": ["afrobeats"]})
+    calls, uploaded = [], set()
+
+    def split(*args):
+        calls.append("split")
+        uploaded.add(tid)
+        return {"stems": {"drums": f"/data/{tid}/drums.flac"}, "stem_seconds": 200.0, "stem_time": 12.0}
+
+    def finish(*args):
+        calls.append("finish")
+        if calls.count("finish") == 1:
+            raise OSError("hit upload failed")
+        return {"analysis": {**args[2], "hits": {}}}
+
+    monkeypatch.setattr(cloud_worker, "split", SimpleNamespace(local=split))
+    monkeypatch.setattr(cloud_worker, "finish", SimpleNamespace(local=finish))
+    monkeypatch.setattr(server, "REMOTE", True)
+    monkeypatch.setattr(server.storage, "exists", lambda path: tid in uploaded)
+    monkeypatch.setattr(server, "_cloud", lambda name: SimpleNamespace(remote=(cloud_worker.split_and_finish.local if name == "split_and_finish" else finish)))
+    monkeypatch.setattr(server, "_advance", lambda tid, status, **fields: server._update(tid, status=status, **fields))
+    server._split(tid)
+    meta = server._read_meta(tid)
+    assert meta["status"] == "error" and meta["error"] == "OSError: hit upload failed"
+    assert meta["stem_seconds"] == 200.0 and meta["stem_time"] == 12.0
+    assert meta["analysis"] == {"camelot": "8A"}
+    server._split(tid)
+    assert server._read_meta(tid)["status"] == "finishing"
+    server._finish(tid)
+    assert server._read_meta(tid)["status"] == "ready"
+    assert calls == ["split", "finish", "finish"]

@@ -2,19 +2,24 @@
 // While the page sets window.jamCode, songs go to that jam instead of your library.
 (() => {
   const $ = id => document.getElementById(id);
-  let results = [], state = {}, fromLink = false, note = "", resultsJam = "";
+  let results = [], state = {}, fromLink = false, note = "", resultsJam = "", searchId = 0;
   const key = (id, jam = window.jamCode ?? "") => `${jam}:${id}`;
 
   $("ytForm").onsubmit = async e => {
     e.preventDefault();
     const q = $("ytQ").value.trim(), jam = window.jamCode ?? "";
     if (!q) return;
+    const id = ++searchId;
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
       const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
-      if (!res.ok) { $("ytResults").innerHTML = `<p class=err>${esc((await res.json()).detail ?? "Search failed.")}</p>`; return; }
+      if (!res.ok) {
+        const error = await res.json();
+        if (id === searchId && jam === (window.jamCode ?? "")) $("ytResults").innerHTML = `<p class=err>${esc(error.detail ?? "Search failed.")}</p>`;
+        return;
+      }
       const found = await res.json();
-      if (jam !== (window.jamCode ?? "")) return;
+      if (id !== searchId || jam !== (window.jamCode ?? "")) return;
       results = found; resultsJam = jam;
       for (const r of results) if (!r.in_library && state[key(r.id, jam)]?.status === "done") delete state[key(r.id, jam)];
       const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
@@ -23,6 +28,7 @@
       fromLink = q.startsWith("http");
       render();
     } catch {
+      if (id !== searchId || jam !== (window.jamCode ?? "")) return;
       $("ytResults").innerHTML = "<p class=err>Search failed. Is the helper running?</p>";
     }
   };

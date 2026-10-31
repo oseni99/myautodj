@@ -68,7 +68,10 @@ def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | N
     second machine's start-up and a second download of the stems (~70 MB) are skipped. Measured
     on 2026-10-31, finishing on a machine of its own took 51 to 57 s of a song's ~2 minutes."""
     result = split.local(tid, file)
-    result["analysis"] = finish.local(tid, file, analysis, genre_lookup)["analysis"]
+    try:
+        result["analysis"] = finish.local(tid, file, analysis, genre_lookup)["analysis"]
+    except Exception as e:
+        result["error"] = f"{type(e).__name__}: {e}"
     return result
 
 

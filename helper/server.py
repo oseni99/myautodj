@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
@@ -252,6 +253,9 @@ def _split(tid: str) -> None:
             lookup = _found.pop(tid).result() if tid in _found else meta.get("genre_lookup")
             result = _cloud("split_and_finish").remote(tid, meta["file"], meta["analysis"], lookup)
             _update(tid, genre_lookup=lookup, **{k: v for k, v in result.items() if k != "analysis"})
+            if "error" in result:
+                _advance(tid, "error")
+                return
             _advance(tid, "ready", analysis=result["analysis"])
             return
         _advance(tid, "finishing")  # stems from before (e.g. a restart): only the finishing is left
@@ -369,13 +373,21 @@ def delete_track(tid: str, request: Request):
         meta = _read_meta(tid)
         if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
             raise HTTPException(409, "Still being prepared. Try again once it's ready.")
-        if user:
-            with _users_lock:
-                _users[user]["songs"].remove(tid)
-                _save_users()
-            if not _unused(tid):
-                return {"deleted": tid}
-        _trash(tid, meta)
+        songs = list(_users[user]["songs"]) if user else None
+        try:
+            if user:
+                with _users_lock:
+                    _users[user]["songs"].remove(tid)
+                    _save_users()
+                if not _unused(tid):
+                    return {"deleted": tid}
+            _trash(tid, meta)
+        except Exception:
+            if user:
+                with _users_lock:
+                    _users[user]["songs"] = songs
+                    _save_users()
+            raise
     return {"deleted": tid}
 
 
@@ -386,17 +398,54 @@ def _unused(tid: str) -> bool:
             not any(s["id"] == tid for j in _jams.values() for s in j["songs"] + j.get("removed", []))
 
 
+# Renders of one song run side by side (a set change can ask for a second curve while the first is still
+# rendering); deleting a song waits until none are running and holds new ones off, so a render can't upload
+# into a song that's being deleted. Per process, which holds with the one web container (cloud/web.py).
+_renders: dict[str, int] = {}
+_doomed: set[str] = set()
+_renders_cv = threading.Condition()
+
+
+@contextmanager
+def _rendering(tid: str):
+    with _renders_cv:
+        _renders_cv.wait_for(lambda: tid not in _doomed)
+        _renders[tid] = _renders.get(tid, 0) + 1
+    try:
+        yield
+    finally:
+        with _renders_cv:
+            _renders[tid] -= 1
+            if not _renders[tid]:
+                del _renders[tid]
+            _renders_cv.notify_all()
+
+
+@contextmanager
+def _deleting(tid: str):
+    with _renders_cv:
+        _doomed.add(tid)
+        _renders_cv.wait_for(lambda: tid not in _renders)
+    try:
+        yield
+    finally:
+        with _renders_cv:
+            _doomed.discard(tid)
+            _renders_cv.notify_all()
+
+
 def _trash(tid: str, meta: dict) -> None:
     """Delete a finished song for good. Call with _import_lock held."""
-    original = DATA / tid / meta["file"]
-    storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
-    if not storage.ON and original.exists():  # without it: the Mac's Trash
-        trash = Path.home() / ".Trash" / Path(meta["title"]).name
-        if trash.exists():
-            trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
-        shutil.move(original, trash)
-    if not storage.ON:
-        shutil.rmtree(DATA / tid)
+    with _deleting(tid):
+        original = DATA / tid / meta["file"]
+        storage.delete(tid, original)  # with the bucket: the original moves to its trash/ folder
+        if not storage.ON and original.exists():  # without it: the Mac's Trash
+            trash = Path.home() / ".Trash" / Path(meta["title"]).name
+            if trash.exists():
+                trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
+            shutil.move(original, trash)
+        if not storage.ON:
+            shutil.rmtree(DATA / tid)
 
 
 @app.post("/api/tracks")
@@ -787,20 +836,23 @@ class RenderRequest(BaseModel):
 @app.post("/api/tracks/{tid}/render")
 def render(tid: str, req: RenderRequest):
     """Key-locked stems for part of a song along a tempo curve (for tempo rides)."""
-    if not _meta_path(tid).exists() or _read_meta(tid)["status"] != "ready":
+    if not _meta_path(tid).exists():
         raise HTTPException(404)
-    meta = _read_meta(tid)
-    if not all(math.isfinite(v) for v in (req.start, req.end, *(v for pair in req.curve for v in pair))):
-        raise HTTPException(400, "Render times and rates must be finite.")
-    end = min(req.end, meta["stem_seconds"], 270.0)
-    if not 0 <= req.start < end or any(t < 0 or not 0.5 <= rate <= 2 for t, rate in req.curve) or any(
-            b[0] <= a[0] for a, b in zip(req.curve, req.curve[1:])):
-        raise HTTPException(400, "Invalid render interval or tempo curve.")
-    t0 = time.time()
-    result = (_cloud("render").remote(tid, req.start, end, req.curve) if REMOTE
-              else stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve))
-    result["render_time"] = round(time.time() - t0, 1)
-    return result
+    with _rendering(tid):
+        if not _meta_path(tid).exists() or _read_meta(tid)["status"] != "ready":
+            raise HTTPException(404)
+        meta = _read_meta(tid)
+        if not all(math.isfinite(v) for v in (req.start, req.end, *(v for pair in req.curve for v in pair))):
+            raise HTTPException(400, "Render times and rates must be finite.")
+        end = min(req.end, meta["stem_seconds"], 270.0)
+        if not 0 <= req.start < end or any(t < 0 or not 0.5 <= rate <= 2 for t, rate in req.curve) or any(
+                b[0] <= a[0] for a, b in zip(req.curve, req.curve[1:])):
+            raise HTTPException(400, "Invalid render interval or tempo curve.")
+        t0 = time.time()
+        result = (_cloud("render").remote(tid, req.start, end, req.curve) if REMOTE
+                  else stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve))
+        result["render_time"] = round(time.time() - t0, 1)
+        return result
 
 
 @app.get("/api/tracks/{tid}/slice")

@@ -1,5 +1,4 @@
 import importlib
-import os
 import sys
 from pathlib import Path
 
@@ -13,13 +12,12 @@ BAD = ["../r2.env", "x/../../r2.env", "%2e%2e/r2.env", "x/%2e%2e/%2e%2e/r2.env",
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    root = tmp_path_factory.mktemp("mydj")
-    os.environ.update(MYDJ_DATA=str(root / "data"), R2_BUCKET="")
-    (root / "r2.env").write_bytes(SECRET)
-    (root / "data" / "abc").mkdir(parents=True)
-    (root / "data" / "abc" / "drums.flac").write_bytes(b"drum bytes")
-    return importlib.import_module("server")
+def server():
+    module = importlib.import_module("server")
+    (module.DATA.parent / "r2.env").write_bytes(SECRET)
+    (module.DATA / "abc").mkdir(parents=True, exist_ok=True)
+    (module.DATA / "abc" / "drums.flac").write_bytes(b"drum bytes")
+    return module
 
 
 def get(client, path):
