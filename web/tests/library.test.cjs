@@ -188,3 +188,54 @@ test('failed recovery becomes an explicit error instead of retrying every poll',
   assert.equal(l.posts.length, 1);
   assert.equal(l.run('dl[dlKey("video", "")].status'), 'error');
 });
+
+// Row 8: a song stays "on its way", with a ring and no tick box, until it can play; then it lands.
+function shelf() {
+  const els = new Map(), drawn = {};
+  const el = id => {
+    if (!els.has(id)) els.set(id, { id, value: '', hidden: false, textContent: '', dataset: {}, classList: { toggle() {} }, querySelectorAll: () => [] });
+    return els.get(id);
+  };
+  const world = {
+    $: el, window: { jamBy: new Set() }, tracks: [], incoming: [{ id: 'yt1', title: 'Oleku' }], excluded: new Set(),
+    mixState: () => ({ running: false }), saveIncoming() {}, refresh() {}, toast() {}, swipeable() {}, inMix() {},
+    songName: t => ({ title: t.title ?? '', artist: t.artist ?? '' }), plannable: t => !!t.analysis?.camelot && t.status !== 'error',
+    swipeRow: (list, id, edit, back, row) => row, setTimeout() {}, Date,
+    draw: (e, html) => { drawn[e.id] = html; }, esc: x => String(x), plainError: x => x,
+  };
+  vm.createContext(world);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
+  return { world, drawn, run: code => vm.runInContext(code, world) };
+}
+
+test('a song waits on its way with a ring, then lands in your songs ticked and glowing', () => {
+  const s = shelf();
+  s.run('drawLibrary()');
+  assert.match(s.drawn.onWay, /data-ring="y:yt1"/, 'downloading: a ring');
+  assert.doesNotMatch(s.drawn.onWay, /checkbox|Finding|Downloading/, 'no tick box and no step words');
+
+  s.run('tracks.push({ id: "t1", youtube_id: "yt1", title: "Oleku", artist: "Ice Prince", status: "analysing" }); drawLibrary()');
+  assert.match(s.drawn.onWay, /data-ring="t:t1"/, 'downloaded but not playable yet: still on its way');
+  assert.doesNotMatch(s.drawn.songs, /Oleku/);
+
+  s.run('Object.assign(tracks[0], { status: "planned", analysis: { camelot: "8A" } }); drawLibrary()');
+  assert.doesNotMatch(s.drawn.onWay, /Oleku/, 'playable: it leaves On their way');
+  assert.match(s.drawn.songs, /class="item song landed"/, 'and lands with the glow');
+  assert.match(s.drawn.songs, /data-tick="t1" class="pop"\s+checked/, 'ticked, with the tick box popping in');
+
+  s.run('landed.set("t1", Date.now() - 2000); drawLibrary()');
+  assert.doesNotMatch(s.drawn.songs, /landed|pop/, 'the glow happens once');
+});
+
+test('the ring only moves forward, carries over from download to song, and never finishes by itself', () => {
+  const s = shelf();
+  s.run('dl[dlKey("yt1", "")] = { status: "downloading", progress: 1 }');
+  const downloaded = s.run('ringAt("y:yt1")');
+  s.run('tracks.push({ id: "t1", youtube_id: "yt1", status: "queued" }); ringSince["t:t1queued"] = Date.now() - 600000');
+  const late = s.run('ringAt("t:t1")');
+  assert.ok(late >= downloaded, `the song's ring starts where its download's ended: ${late} < ${downloaded}`);
+  assert.ok(late < 1, `even ten minutes in, it hasn't finished: ${late}`);
+  s.run('tracks[0].status = "error"; for (const k in ringSince) delete ringSince[k]');
+  assert.ok(s.run('ringAt("t:t1")') >= late, 'it never goes backwards');
+});

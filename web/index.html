@@ -363,7 +363,7 @@ function tick() {
   } else line = order[st.currentIdx + 1] ? `Getting ${songName(order[st.currentIdx + 1]).title} ready.` : "Last song.";
   $("nowNext").textContent = (st.paused ? "Paused. " : "") + line;
 }
-setInterval(() => document.hidden || tick(), 250);
+setInterval(() => document.hidden || (tick(), ringTick()), 250);
 
 // ---------- lock screen ----------
 // What the phone shows on its lock screen and in Control Center, and what its buttons do.
@@ -494,10 +494,26 @@ async function addFromYouTube(items, jam = window.jamCode ?? "") {
   drawLibrary();
 }
 
-const downloadText = s => !s ? "Waiting its turn"
-  : s.status === "finding" ? "Finding the audio"
-  : s.status === "downloading" ? `Downloading ${Math.round(s.progress * 100)}%`
-  : s.status === "saving" ? "Saving" : s.status === "done" ? "Getting it ready" : "Waiting its turn";
+// The ring of a song on its way fills by how long each step usually takes (measured on Jowo:
+// about 20 s finding it, 5 s downloading, 15 s until it can play, 50 s more until a jam can use it).
+// It only moves forward, and never reaches the end by itself: landing in your songs is the end.
+const RING = 62.83, ringMax = {}, ringSince = {}, waited = new Set(), landed = new Map();
+const ring = key => `<svg class="ring" data-ring="${key}" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="fill" cx="12" cy="12" r="10"/></svg>`;
+function ringAt(key) {
+  const [kind, id] = [key[0], key.slice(2)];
+  const s = kind === "y" ? dl[dlKey(id, "")] : tracks.find(t => t.id === id);
+  const step = s?.status ?? "queued";
+  const [base, span, secs] = kind === "y"
+    ? step === "downloading" ? [0.45 + 0.15 * (s.progress || 0), 0, 1] : step === "saving" || step === "done" ? [0.62, 0, 1] : [0, 0.45, 20]
+    : step === "planned" || step === "finishing" ? [0.8, 0.18, 50] : [0.65, 0.3, 15];
+  const since = ringSince[key + step] ??= Date.now();
+  if (kind === "t" && s?.youtube_id) ringMax[key] ??= ringMax["y:" + s.youtube_id];  // the same song, now downloaded
+  return ringMax[key] = Math.max(ringMax[key] ?? 0, base + span * (1 - Math.exp(-(Date.now() - since) / 1000 / secs)));
+}
+function ringTick() {
+  for (const el of $("onWay").querySelectorAll("[data-ring]"))
+    el.lastChild.style.strokeDashoffset = (RING * (1 - ringAt(el.dataset.ring))).toFixed(2);
+}
 
 function ytButton(r) {
   const s = dl[dlKey(r.id)];
@@ -535,39 +551,52 @@ function drawLibrary() {
     }).join(""));
   }
 
-  // On their way: songs still downloading (once downloaded, they're in the list below)
-  const waiting = incoming.filter(i => !tracks.some(t => t.youtube_id === i.id));
-  $("onWayBox").hidden = !waiting.length;
-  draw($("onWay"), waiting.map(i => {
-    const s = dl[dlKey(i.id, "")], failed = s?.status === "error";
-    return `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(i).title)}</span>
-      ${failed ? `<span class="sub err">${plainError(s.error)}</span>` : `<span class="progress"><span class="bar"><div style="transform: scaleX(${s?.status === "downloading" ? s.progress : 0})"></div></span><span class="num">${downloadText(s)}</span></span>`}</div>
-      ${failed ? `<button class="btn small" data-retry="${i.id}">Retry</button><button class="btn small" data-forget="${i.id}">Remove</button>` : ""}</li>`;
-  }).join(""));
+  // On their way: songs downloading or getting ready, until you can use them (row 8 in docs/decisions.md).
+  // Then they land in your songs below.
+  const usable = t => jam ? t.status === "ready" : plannable(t);
+  const coming = incoming.filter(i => !tracks.some(t => t.youtube_id === i.id));
+  const preparing = tracks.filter(t => !usable(t) && t.status !== "error");
+  $("onWayBox").hidden = !(coming.length || preparing.length);
+  $("onWay").classList.toggle("editing", libEditing);
+  draw($("onWay"), coming.map(i => {
+    const s = dl[dlKey(i.id, "")], n = songName(i);
+    if (s?.status === "error") return `<li class="item enter"><div class="text"><span class="title clip">${esc(n.title)}</span>
+      <span class="sub err">${plainError(s.error)}</span></div>
+      <button class="btn small" data-retry="${i.id}">Retry</button><button class="btn small" data-forget="${i.id}">Remove</button></li>`;
+    return `<li class="item wait enter" data-wait="${esc(n.title)}">${ring(`y:${i.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div></li>`;
+  }).concat(preparing.map(t => {
+    const n = songName(t);
+    return `<li class="enter">${swipeRow("onWay", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`,
+      `<div class="item wait" data-wait="${esc(n.title)}">${ring(`t:${t.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div></div>`)}</li>`;
+  })).join(""));
+  ringTick();  // before the first paint, so a new ring starts where the old one was
+  for (const i of coming) waited.add(i.id);
+  for (const t of preparing) waited.add(t.id);
 
-  $("newFriend").hidden = !!(tracks.length || waiting.length || showYt);
+  $("newFriend").hidden = !!(tracks.length || coming.length || showYt);
 
   // Your songs
-  const mine = tracks.filter(t => !ql || link || `${t.title}`.toLowerCase().includes(ql))
+  const mine = tracks.filter(t => (usable(t) || t.status === "error") && (!ql || link || `${t.title}`.toLowerCase().includes(ql)))
     .sort((a, b) => songName(a).title.localeCompare(songName(b).title));
+  for (const t of mine) if (waited.delete(t.id) | waited.delete(t.youtube_id)) landed.set(t.id, Date.now());
   const st = mixState(), busy = id => st.running && (st.current?.t.id === id || st.next?.B.t.id === id);
   draw($("songs"), mine.map(t => {
-    const n = songName(t), ok = plannable(t), err = t.status === "error";
+    const n = songName(t), ok = plannable(t), err = t.status === "error", fresh = Date.now() - (landed.get(t.id) ?? 0) < 1600;
     const status = err ? `<span class="sub err">${esc(t.error ? "Couldn't prepare this song." : "Something went wrong with this song.")}</span>`
-      : t.status !== "ready" ? (jam ? '<span class="sub">Getting it ready. You can add it once it\'s ready.</span>' : `<span class="progress"><span>${getting(t)}</span></span>`)
       : `<span class="sub clip">${esc(n.artist || " ")}</span>`;
     // Hosting a jam: the set is the jam's songs, so each of yours can be added to it instead of ticked.
     const toJam = !jam || t.status !== "ready" ? ""
       : window.jamBy.has(t.id) ? '<button class="btn small ghost" style="min-width: 104px" disabled>In the jam</button>'
       : `<button class="btn small" style="min-width: 104px" data-jamadd="${t.id}">${jamAdding.has(t.id) ? "Adding" : "Add to jam"}</button>`;
-    const row = `<label class="item song">
-      ${jam ? "" : `<input type="checkbox" data-tick="${t.id}" ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
+    const row = `<label class="item song${fresh ? " landed" : ""}">
+      ${jam ? "" : `<input type="checkbox" data-tick="${t.id}"${fresh ? ' class="pop"' : ""} ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
       <div class="text"><span class="title clip">${esc(n.title)}</span>${status}</div>
       ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}</label>`;
     // Swipe a song left (or press Edit) for its Delete button, during a jam too: deleting takes it
     // off your list only, and the server keeps it while a jam has it.
-    return `<li>${swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
+    return `<li${fresh ? ' class="enter"' : ""}>${swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
   }).join(""));
+  if ([...landed.values()].some(at => Date.now() - at < 1600)) setTimeout(drawLibrary, 1700);  // the glow's class comes off
 
   const none = q && !link && !mine.length;
   $("libFind").hidden = !(q && !yt.busy && !(yt.q === q && yt.results.length));
@@ -616,8 +645,11 @@ swipeable($("songs"), { commit: 260, flick: false, act: id => deleteSong(id) });
 $("hostBanner").onclick = () => showTab("vJam");
 $("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && (!dl[dlKey(r.id)] || dl[dlKey(r.id)].status === "error"))); };
 $("ytList").onclick = e => { const b = e.target.closest("button[data-add]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.add)]); };
+swipeable($("onWay"), { commit: 260, flick: false, act: id => deleteSong(id) });
 $("onWay").onclick = e => {
-  const retry = e.target.closest("button[data-retry]"), forget = e.target.closest("button[data-forget]");
+  const retry = e.target.closest("button[data-retry]"), forget = e.target.closest("button[data-forget]"), wait = e.target.closest("[data-wait]");
+  if (e.target.closest("button[data-del]")) return deleteSong(e.target.closest("button[data-del]").dataset.del);
+  if (wait) toast(`${wait.dataset.wait} joins your songs when it can play, in under a minute.`);
   if (retry) addFromYouTube([incoming.find(i => i.id === retry.dataset.retry)], "");
   if (forget) { incoming = incoming.filter(i => i.id !== forget.dataset.forget); saveIncoming(); drawLibrary(); }
 };

@@ -91,6 +91,16 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
 .err { color: var(--err); }
 .song { margin: 0 -8px; padding: 12px 8px; border-radius: 12px; cursor: pointer; }
 .song input[type=checkbox] { flex-shrink: 0; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+/* row 8: a song on its way has a ring where its tick box will be, and lands in your songs with a glow */
+.wait { cursor: default; }
+.wait .title { color: var(--text2); }
+.ring { transform: rotate(-90deg); }
+.ring circle { fill: none; stroke: var(--s3); stroke-width: 3; }
+.ring .fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 62.83; stroke-dashoffset: 62.83; transition: stroke-dashoffset 250ms linear; }
+.landed { animation: glow 1600ms var(--out); }
+@keyframes glow { from { background: var(--s2); } }
+.pop { transition: transform 200ms var(--out), opacity 200ms var(--out); }
+@starting-style { .pop { transform: scale(0.8); opacity: 0; } }
 .tag { flex-shrink: 0; font-size: 12px; line-height: 16px; font-weight: 600; padding: 4px 8px; border-radius: 8px; background: var(--s2); color: var(--accent); }
 .section-title { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text2); padding: 24px 0 8px; }
 .enter { transition: opacity 250ms var(--out), transform 250ms var(--out); }
@@ -124,7 +134,8 @@ svg { flex-shrink: 0; }
   @starting-style { .menu, .enter { transform: none; } }
   .row { transition: opacity 150ms ease; }
   #toast, #toast.out { transform: none; }
-  .strip .fill, .strip .playhead, .bar div { transition: none; }
+  .strip .fill, .strip .playhead, .bar div, .ring .fill, .pop { transition: none; }
+  .landed { animation: none; }
 }
 
 .field { min-height: 48px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--s2); color: var(--text); outline: none; }
