@@ -36,7 +36,7 @@ def test_a_guest_joins_by_the_link_and_adds_a_youtube_song(server, jam, monkeypa
     monkeypatch.setattr(server._downloader, "submit", lambda f, *args: f(*args))
     r = b.post("/api/youtube/download", json={"id": "vid12345678", "title": "Pick", "jam": code})
     assert r.status_code == 200
-    tid = server.downloads[("bob", "vid12345678")]["track_id"]
+    tid = server.downloads[("bob", "vid12345678", code)]["track_id"]
     assert ids(b) == [], "a song added to the jam isn't in the adder's library"
     assert [t["id"] for t in a.get("/api/jams/mine").json()["tracks"]] == [tid], "the host's page gets it to play"
     assert [s["id"] for s in b.get(f"/api/jams/{code}").json()["songs"]] == [tid], "bob sees his own song"
@@ -101,3 +101,27 @@ def test_sign_in_only_goes_back_to_a_jam(server, deleted):
                         ("//evil.example", "/"), ("/jam/../api/x", "/"), ("/jam/k7m2qx/../../x", "/")]:
         r = c.post("/api/login", json={"name": "ann", "password": "secret1", "next": asked})
         assert r.json()["next"] == went, f"next={asked!r}"
+
+
+def test_same_video_can_be_queued_for_library_and_jam(server, jam, monkeypatch):
+    a, b, code = jam
+    queued = []
+    monkeypatch.setattr(server, 'downloads', {})
+    monkeypatch.setattr(server._downloader, 'submit', lambda fn, *args: queued.append((fn, args)))
+    monkeypatch.setattr(server.genre, 'find', lambda *args: None)
+    def download(vid, folder, progress):
+        path = folder / 'Both.opus'
+        path.write_bytes(b'both destinations')
+        return path
+    monkeypatch.setattr(server.youtube, 'download', download)
+    first = b.post('/api/youtube/download', json={'id': 'bothVideo01', 'jam': code}).json()
+    second = b.post('/api/youtube/download', json={'id': 'bothVideo01'}).json()
+    b.post('/api/youtube/download', json={'id': 'bothVideo01'})
+    assert first['jam'] == code and second['jam'] == ''
+    assert len(queued) == 2
+    for fn, args in queued:
+        fn(*args)
+    tid = ids(b)[0]
+    assert [s['id'] for s in server._jams[code]['songs']] == [tid]
+    assert [s['jam'] for s in b.get('/api/youtube/downloads').json()] == ['']
+    assert [s['jam'] for s in b.get('/api/youtube/downloads', params={'jam': code}).json()] == [code]

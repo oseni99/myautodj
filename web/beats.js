@@ -23,6 +23,18 @@
   const bridgeOut = ctx.createGain(); bridgeOut.gain.value = 2;
   bridgeBus.connect(bridgeOut).connect(window.mixMaster);
   let out = bus; // where new sounds go
+  const sources = new Set();
+  function track(source) {
+    sources.add(source);
+    source.onended = () => sources.delete(source);
+    return source;
+  }
+  window.stopBeats = () => {
+    for (const source of sources) { try { source.stop(); } catch {} }
+    sources.clear();
+    scheduledTo = ctx.currentTime;
+    lastDeck = null;
+  };
 
   // A gain envelope: quick attack, exponential decay. Returns the gain node.
   function env(t, v, decay, attack = 0.002) {
@@ -34,13 +46,13 @@
     return g;
   }
   function osc(type, t, f0, f1, glide, dur, out) {
-    const o = ctx.createOscillator(); o.type = type;
+    const o = track(ctx.createOscillator()); o.type = type;
     o.frequency.setValueAtTime(f0, t);
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + glide);
     o.connect(out); o.start(t); o.stop(t + dur);
   }
   function hiss(t, dur, out, filterType, freq, q = 1) {
-    const s = ctx.createBufferSource(); s.buffer = noise;
+    const s = track(ctx.createBufferSource()); s.buffer = noise;
     const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q;
     s.connect(f).connect(out); s.start(t, Math.random() * 0.5, dur);
     return f;
@@ -194,7 +206,7 @@
   function play(song, name, t, v) {
     const kind = HIT[name], buf = kind && hitsFor(song)?.[kind];
     if (!buf) return SOUNDS[name](t, v);
-    const src = ctx.createBufferSource(), g = ctx.createGain(), len = name === "hat" ? 0.06 : buf.duration, lvl = v * HIT_LEVEL[kind];
+    const src = track(ctx.createBufferSource()), g = ctx.createGain(), len = name === "hat" ? 0.06 : buf.duration, lvl = v * HIT_LEVEL[kind];
     g.gain.setValueAtTime(lvl, t); g.gain.setValueAtTime(lvl, t + len - 0.01); g.gain.linearRampToValueAtTime(0, t + len);
     src.buffer = buf; src.connect(g).connect(out); src.start(t, 0, len);
   }
@@ -252,7 +264,7 @@
     const g = ctx.createGain(); g.connect(bridgeBus);
     const tone = ctx.createBiquadFilter(); tone.type = "lowpass"; tone.connect(g);
     tone.frequency.setValueAtTime(4000, t0); tone.frequency.exponentialRampToValueAtTime(18000, times[8]);
-    const src = ctx.createBufferSource(), e = ctx.createGain();
+    const src = track(ctx.createBufferSource()), e = ctx.createGain();
     src.buffer = drums.buf;
     e.gain.setValueAtTime(drums.gain, t0); e.gain.setValueAtTime(drums.gain, times[14] - 0.03); e.gain.linearRampToValueAtTime(0, times[14]);
     src.connect(e).connect(tone); src.start(t0, drums.beats[0], times[14] - t0 + 0.05);

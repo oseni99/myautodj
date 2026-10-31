@@ -7,6 +7,7 @@ Without R2 keys (helper/r2.env) everything stays local, as before.
 """
 import mimetypes
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -133,7 +134,7 @@ if ON:
 
 
 def delete(tid: str, original: Path) -> None:
-    """Remove a song's files and renders from the bucket. Its original moves to trash/<id>/ first,
+    """Remove a song's files and renders from the bucket and cache. Its original moves to trash/<id>/ first,
     so a deleted song can be put back (a bucket rule empties trash/ after 30 days)."""
     if not ON:
         return
@@ -149,6 +150,9 @@ def delete(tid: str, original: Path) -> None:
             for page in _s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
                 if page.get("Contents"):
                     _s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]})
+        folder = DATA / tid
+        if folder.exists():
+            shutil.rmtree(folder)  # selected uploads must find no source once _sending is released
 
 
 def pull_metas() -> None:

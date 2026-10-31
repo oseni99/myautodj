@@ -70,7 +70,7 @@
   // Follow download progress while anything is in flight.
   setInterval(async () => {
     if (!Object.values(state).some(s => ["queued", "finding", "downloading", "saving"].includes(s.status))) return;
-    for (const s of await (await fetch("/api/youtube/downloads")).json()) state[s.id] = s;
+    for (const s of await (await fetch(`/api/youtube/downloads?jam=${encodeURIComponent(window.jamCode ?? "")}`)).json()) state[s.id] = s;
     render();
   }, 1000);
 })();

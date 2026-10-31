@@ -413,7 +413,7 @@
     if (isLast(idx)) endOfSet(current);
     // Transitions are timed from the deck's map, so the next one waits for the render.
     if (early) try { await swapClip(d, s); } catch (e) { return failed(e); }
-    if (running && current === d) scheduleNext();
+    if (running && current === d) { scheduleNext(); showSetlist(); }
   }
 
   async function scheduleNext() {
@@ -454,9 +454,16 @@
     // Stems stop at 4:30, so a long song fades out instead of cutting.
     if (d.t.analysis.duration > d.t.stem_seconds) STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
     cancel(lateTimer);
-    if (!plan[currentIdx + 1]) return;
-    loadClip(plan[currentIdx + 1]);
-    lateTimer = at(end, () => running && current === d && startMix(currentIdx + 1));
+    if (plan[currentIdx + 1]) loadClip(plan[currentIdx + 1]);
+    lateTimer = at(end, () => {
+      if (!running || current !== d) return;
+      if (plan[currentIdx + 1]) return startMix(currentIdx + 1);
+      stopMix();
+      $("mixNow").textContent = "Set finished.";
+      $("mixStep").textContent = "";
+      $("meters").hidden = true;
+      showSetlist();
+    });
   }
 
   // Undo a deck's scheduled fades from `at` on (a last song that now has a next).
@@ -506,6 +513,7 @@
     running = false;
     timers = [];
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
+    window.stopBeats?.();
     next?.stopBridge?.();
     decks = []; current = next = null;
     setPaused(false);
@@ -554,6 +562,7 @@
   // Recompute the planned order when the ticked songs, their genres or status, or the
   // shape change; during a mix, replan what's still to come and mark where the mix is.
   window.showSetlist = () => {
+    if (running && !current) return;
     const songs = ticked(), shape = $("shape").value;
     const key = shape + songs.map(t => t.id + genreOf(t) + t.status).join() + running + currentIdx + $("bigJump").value + $("beatsOn").checked;
     if (key === setlistKey) return;

@@ -1,0 +1,128 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const STEMS = ['drums', 'bass', 'other', 'vocals'];
+const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
+
+function song(id) {
+  return {
+    id, title: `${id}.flac`, status: 'ready', stem_seconds: 120,
+    stems: Object.fromEntries(STEMS.map(stem => [stem, `/data/${id}/${stem}.flac`])),
+    analysis: {
+      duration: 120, bpm: 120, camelot: '8A', lufs: -12, true_peak: -6,
+      genre_guess: 'afrobeats', groove: true, drums_db: -20,
+      beats: Array.from({ length: 241 }, (_, i) => i / 2),
+      downbeats: Array.from({ length: 61 }, (_, i) => i * 2),
+      phrases: Array.from({ length: 8 }, (_, i) => ({ start: i * 16, energy: 1 })),
+    },
+  };
+}
+
+function player(songs, { loading = false, beats = false } = {}) {
+  const elements = new Map(), intervals = [], sources = [];
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      value: '', checked: false, children: [], style: {}, disabled: false,
+      add() {}, querySelector() { return { innerHTML: '' }; },
+    });
+    return elements.get(id);
+  };
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} });
+  const node = () => ({
+    gain: param(), frequency: param(), Q: param(), threshold: param(), ratio: param(),
+    knee: param(), attack: param(), release: param(),
+    connect(target) { return target; }, disconnect() {},
+  });
+  const source = () => {
+    const s = Object.assign(node(), {
+      start(...args) { this.started = args; },
+      stop(time = 0) { this.stopped = time; },
+    });
+    sources.push(s);
+    return s;
+  };
+  const buffer = { duration: 120, sampleRate: 100, getChannelData: () => new Float32Array(12000) };
+  const ctx = {
+    currentTime: 0, sampleRate: 100, destination: node(),
+    createDynamicsCompressor: node, createWaveShaper: node, createGain: node,
+    createBiquadFilter: node, createDelay: () => Object.assign(node(), { delayTime: param() }),
+    createBufferSource: source, createOscillator: source, createBuffer: () => buffer,
+    decodeAudioData: async () => buffer, resume() {}, suspend() {},
+  };
+  let release;
+  const loaded = loading ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
+  const world = {
+    ctx, STEMS, tracks: songs, seen: new Set(songs.map(s => s.id)), excluded: new Set(),
+    plannable: t => t.status === 'ready', esc: String, fmt: String,
+    document: { getElementById: element, addEventListener() {} },
+    localStorage: { getItem: key => key === 'beatLayer' ? JSON.stringify({ on: beats, amount: 50 }) : null, setItem() {} },
+    Option: function () {},
+    setInterval(fn, ms) { intervals.push({ fn, ms }); }, setTimeout() {}, clearTimeout() {},
+    fetch: async url => {
+      if (url.startsWith('/data/')) await loaded;
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(0), json: async () => ({}) };
+    },
+  };
+  world.window = world;
+  vm.createContext(world);
+  for (const file of ['order.js', 'mix.js', 'beats.js'])
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), world, { filename: file });
+  return { world, ctx, element, sources, release, tick: ms => intervals.filter(i => i.ms === ms).forEach(i => i.fn()) };
+}
+
+test('a song becoming ready during first load joins the playing plan', async () => {
+  const a = song('a'), b = song('b'), p = player([a], { loading: true });
+  p.element('mixPlay').onclick();
+  assert.equal(p.world.mixState().current, null);
+  p.world.jamSongs = [a, b];
+  assert.doesNotThrow(() => p.world.showSetlist());
+  p.release();
+  await settle();
+  assert.deepEqual(Array.from(p.world.mixDebug().plan, s => s.t.id), ['a', 'b']);
+  assert.equal(p.world.mixState().next.B.t.id, 'b');
+});
+
+test('the last song finishes playback on the audio clock', async () => {
+  const p = player([song('a')]);
+  p.element('mixPlay').onclick();
+  await settle();
+  const state = p.world.mixState();
+  p.ctx.currentTime = state.timeAt(state.current, state.current.s.end) + 0.01;
+  p.tick(50);
+  assert.equal(p.world.mixState().running, false);
+  assert.equal(p.world.mixState().current, null);
+  assert.equal(p.element('mixNow').textContent, 'Set finished.');
+});
+
+test('adding another song cancels completion of the former last song', async () => {
+  const a = song('a'), p = player([a]);
+  p.element('mixPlay').onclick();
+  await settle();
+  const first = p.world.mixState();
+  const oldEnd = first.timeAt(first.current, first.current.s.end);
+  p.world.jamSongs = [a, song('b')];
+  p.world.showSetlist();
+  await settle();
+  p.ctx.currentTime = oldEnd + 0.01;
+  p.tick(50);
+  assert.equal(p.world.mixState().running, true);
+  assert.equal(p.world.mixState().current.t.id, 'b');
+});
+
+for (const action of ['mixStop', 'mixSkip', 'mixPlay']) {
+  test(`${action} cancels previously scheduled percussion and effects`, async () => {
+    const p = player([song('a'), song('b')], { beats: true });
+    p.element('mixPlay').onclick();
+    await settle();
+    const before = p.sources.length;
+    p.tick(25);
+    const effects = p.sources.slice(before);
+    assert(effects.some(s => s.started[0] > p.ctx.currentTime + 1), 'a future transition effect was scheduled');
+    p.element(action).onclick();
+    assert(effects.every(s => s.stopped === 0), 'every scheduled effect must stop immediately');
+    await settle();
+  });
+}

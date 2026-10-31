@@ -1,6 +1,7 @@
 import importlib
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -114,3 +115,74 @@ def test_a_song_whose_original_never_reached_the_bucket_still_deletes(storage, m
     storage.delete("a", storage.DATA / "a" / "original.mp3")  # not cached, not in the bucket
     assert s3.deleted == ["tracks/a/meta.json"] and not any(k.startswith("trash/") for k in s3.objects), \
         "the delete should finish without a trash copy"
+
+
+def test_selected_upload_cannot_restore_a_deleted_song(storage, monkeypatch):
+    s3 = FakeS3({"tracks/a/meta.json": 10})
+    monkeypatch.setattr(storage, "_s3", s3, raising=False)
+    files = song_files(storage.DATA, "a")
+    selected, release, finished = threading.Event(), threading.Event(), threading.Event()
+    sending = threading.Lock()
+
+    class Sending:
+        def __enter__(self):
+            if threading.current_thread() is uploader:
+                selected.set()
+                assert release.wait(5), "delete never released the selected upload"
+            sending.acquire()
+
+        def __exit__(self, *args):
+            sending.release()
+            if threading.current_thread() is uploader:
+                finished.set()
+
+    class StopUploader(BaseException):
+        pass
+
+    def wait_for(predicate):
+        if finished.is_set():
+            raise StopUploader
+        assert predicate()
+
+    def run():
+        try:
+            storage._uploader()
+        except StopUploader:
+            pass
+
+    monkeypatch.setattr(storage, "_sending", Sending())
+    monkeypatch.setattr(storage._pending_cv, "wait_for", wait_for)
+    monkeypatch.setattr(storage, "_in_flight", None)
+    storage.put_later(files[0])
+    uploader = threading.Thread(target=run)
+    uploader.start()
+    try:
+        assert selected.wait(5), "uploader never selected the metadata"
+        storage.delete("a", storage.DATA / "a" / "original.opus")
+    finally:
+        release.set()
+        uploader.join(5)
+    assert not uploader.is_alive(), "uploader did not finish"
+    assert not any(k.startswith("tracks/a/") for k in s3.objects), "selected upload restored deleted data"
+    assert not (storage.DATA / "a").exists(), "deleted cache must be gone before uploads resume"
+    assert s3.objects["trash/a/original.opus"] == 10
+    new_meta = storage.DATA / "a" / "meta.json"
+    new_meta.parent.mkdir()
+    new_meta.write_text('{"reimported": true}')
+    storage.put(new_meta)
+    assert s3.objects["tracks/a/meta.json"] == new_meta.stat().st_size, "the same song can be imported again"
+
+
+def test_failed_trash_copy_keeps_the_local_song(storage, monkeypatch):
+    s3 = FakeS3({"tracks/a/meta.json": 10})
+    monkeypatch.setattr(storage, "_s3", s3, raising=False)
+    files = song_files(storage.DATA, "a")
+
+    def fail(**kwargs):
+        raise OSError("trash unavailable")
+
+    monkeypatch.setattr(s3, "copy_object", fail)
+    with pytest.raises(OSError, match="trash unavailable"):
+        storage.delete("a", storage.DATA / "a" / "original.opus")
+    assert all(f.exists() for f in files), "failed preservation must leave the local source intact"
+    assert not s3.deleted

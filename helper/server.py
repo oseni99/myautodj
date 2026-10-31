@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import queue
 import re
 import secrets
@@ -27,7 +28,7 @@ from fastapi import FastAPI, UploadFile, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import applemusic
 import genre
@@ -112,6 +113,8 @@ async def _sign_in_check(request, call_next):
             if request.url.path.startswith("/jam/"):  # a scanned jam code: sign in, then join
                 return RedirectResponse("/login?next=" + quote(request.url.path), 303)
             return PlainTextResponse("Not signed in", 401)
+    if request.url.path.startswith("/web/") and Path(request.url.path).name.lower() == "bench.html":
+        return PlainTextResponse("Not found", 404)
     response = await call_next(request)
     user = request.state.user
     if user and request.cookies.get("mydj_name") != user:
@@ -381,7 +384,8 @@ def _trash(tid: str, meta: dict) -> None:
         if trash.exists():
             trash = trash.with_stem(f"{trash.stem} {time.strftime('%H.%M.%S')}")
         shutil.move(original, trash)
-    shutil.rmtree(DATA / tid)
+    if not storage.ON:
+        shutil.rmtree(DATA / tid)
 
 
 @app.post("/api/tracks")
@@ -396,7 +400,7 @@ def list_tracks(request: Request):
 
 
 # ---------- YouTube ----------
-downloads: dict[tuple, dict] = {}  # (person, video id) -> progress shown on their page
+downloads: dict[tuple[str | None, str, str], dict] = {}  # (person, video id, jam or "") -> progress
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
@@ -409,8 +413,8 @@ def _from_video(vid: str) -> dict | None:
     return None
 
 
-def _download(user: str | None, vid: str, jam: str | None = None) -> None:
-    state = downloads[(user, vid)]
+def _download(user: str | None, vid: str, jam: str = "") -> None:
+    state = downloads[(user, vid, jam)]
     try:
         with _import_lock:  # the lock a delete takes too, so the song can't vanish between the check and the add
             known = _from_video(vid)
@@ -470,17 +474,18 @@ class DownloadRequest(BaseModel):
 def youtube_download(req: DownloadRequest, request: Request):
     if req.jam:
         _member(req.jam, request)
-    at = (request.state.user, req.id)
+    at = (request.state.user, req.id, req.jam)
     if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
         return downloads[at]
     downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam}
-    _downloader.submit(_download, *at, req.jam or None)
+    _downloader.submit(_download, *at)
     return downloads[at]
 
 
 @app.get("/api/youtube/downloads")
-def youtube_downloads(request: Request):
-    return [s for (user, _), s in list(downloads.items()) if user == request.state.user]
+def youtube_downloads(request: Request, jam: str = ""):
+    return [s for (user, _, destination), s in list(downloads.items())
+            if user == request.state.user and destination == jam]
 
 
 # ---------- jams ----------
@@ -600,7 +605,7 @@ def jam_state(code: str, request: Request):
             "songs": [{"id": s["id"], "title": _title(metas[s["id"]]), "status": metas[s["id"]]["status"],
                        "from_library": s["from_library"]}
                       for s in jam["songs"] if s["by"] == user and s["id"] in metas],
-            "downloading": [d for (u, _), d in list(downloads.items())
+            "downloading": [d for (u, _, _), d in list(downloads.items())
                             if u == user and d.get("jam") == code and d["status"] != "done"]}
 
 
@@ -700,7 +705,7 @@ def reanalyse_all(request: Request):
 class RenderRequest(BaseModel):
     start: float
     end: float
-    curve: list[list[float]]  # [song_position_seconds, rate] keyframes
+    curve: list[tuple[float, float]] = Field(min_length=1, max_length=16)
 
 
 @app.post("/api/tracks/{tid}/render")
@@ -709,7 +714,12 @@ def render(tid: str, req: RenderRequest):
     if not _meta_path(tid).exists() or _read_meta(tid)["status"] != "ready":
         raise HTTPException(404)
     meta = _read_meta(tid)
-    end = min(req.end, meta["stem_seconds"])
+    if not all(math.isfinite(v) for v in (req.start, req.end, *(v for pair in req.curve for v in pair))):
+        raise HTTPException(400, "Render times and rates must be finite.")
+    end = min(req.end, meta["stem_seconds"], 270.0)
+    if not 0 <= req.start < end or any(t < 0 or not 0.5 <= rate <= 2 for t, rate in req.curve) or any(
+            b[0] <= a[0] for a, b in zip(req.curve, req.curve[1:])):
+        raise HTTPException(400, "Invalid render interval or tempo curve.")
     t0 = time.time()
     result = (_cloud("render").remote(tid, req.start, end, req.curve) if REMOTE
               else stretch.render(DATA / tid, f"/data/{tid}", req.start, end, req.curve))
