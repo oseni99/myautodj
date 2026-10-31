@@ -36,6 +36,7 @@
 
   const cache = new Map();
   let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false, startId = 0;
+  let warming = null;  // id of a song playing from its original while it's still being prepared (warmStart)
 
   const $ = id => document.getElementById(id);
   // Run `fn` at `time` on the audio clock, which stands still while the mix is
@@ -419,6 +420,37 @@
     if (running && current === d) { scheduleNext(); showSetlist(); }
   }
 
+  // Play pressed before any song in the set is ready: the first one plays from its original file
+  // while it's still being prepared, and once it's ready its parts take over at the same spot
+  // (showSetlist -> replanLive -> swapClip). Measured on 2026-10-31: a new song's original is here
+  // ~14 s after Add, but the song is ready only at ~108 s, long before its first mix.
+  async function decodeOriginal(t) {
+    try { return await ctx.decodeAudioData(await (await fetch(t.url)).arrayBuffer()); }
+    catch { return ctx.decodeAudioData(await (await fetch(`/api/tracks/${t.id}/listen`)).arrayBuffer()); }  // e.g. an iPhone and .opus
+  }
+  async function warmStart(t) {
+    stopMix();
+    running = true; currentIdx = 0; nextTrouble = "";
+    const id = ++startId;
+    plan = makePlan([t]);
+    $("mixNow").textContent = "Loading…";
+    let buf;
+    try { buf = await decodeOriginal(t); } catch (e) {
+      if (running && id === startId) { stopMix(); $("mixNow").textContent = `Couldn't load ${name(t)} (${e.message}). Press Play to try again.`; }
+      return;
+    }
+    if (!running || id !== startId) return;
+    // The whole original plays where the drums go; the other parts stay silent until the real ones swap in.
+    const silent = ctx.createBuffer(1, 1, ctx.sampleRate), map = [[0, 0], [buf.duration, buf.duration]];
+    const clip = { bufs: { drums: buf, bass: silent, other: silent, vocals: silent }, map, inv: map };
+    warming = t.id;
+    current = startDeck(plan[0], clip, ctx.currentTime + 0.1, plan[0].entry, 1);
+    decks = [current];
+    $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
+    endOfSet(current);  // if it's still not ready at its end, the set moves on from there
+    showSetlist();
+  }
+
   async function scheduleNext() {
     const A = current, Bs = plan[currentIdx + 1];
     next = null;
@@ -461,6 +493,7 @@
     lateTimer = at(end, () => {
       if (!running || current !== d) return;
       if (plan[currentIdx + 1]) return startMix(currentIdx + 1);
+      if (warming && setlist.order.some(ready)) return play();  // a warm song that never got ready: play what is
       stopMix();
       $("mixNow").textContent = "Set finished.";
       $("mixStep").textContent = "";
@@ -484,7 +517,7 @@
     const clip = await loadClip(s);
     if (!running || !decks.includes(d)) return;
     const at = Math.max(ctx.currentTime + 0.2, d.when), pos = posAt(d, at), off = interp(clip.inv, pos);
-    Object.assign(d, { s, clip, bufOffset: off - (at - d.when) });
+    Object.assign(d, { s, t: s.t, clip, bufOffset: off - (at - d.when) });
     d.srcs = d.srcs.map((old, i) => {
       const src = ctx.createBufferSource(); src.buffer = clip.bufs[STEMS[i]];
       src.connect(d.gains[STEMS[i]]); src.start(at, off);
@@ -495,16 +528,20 @@
 
   // Songs ticked, unticked, added or made ready mid-set. `order` starts with the songs
   // already played, the one playing and the one lined up, as planned.
-  function replanLive(order) {
+  // `lead`: seconds from now before the playing song's next tempo change may start.
+  function replanLive(order, lead = 30) {
     if (order.map(t => t.id + t.status).join() === plan.map(s => s.t.id + s.t.status).join()) return;
     const wasLast = isLast(currentIdx), cur = current, B = next?.B;
-    plan = makePlan(order, wasLast ? { prev: plan, keep: currentIdx, from: posAt(cur, ctx.currentTime) + 30 } : { prev: plan, keep: currentIdx + 1 });
+    plan = makePlan(order, wasLast ? { prev: plan, keep: currentIdx, from: posAt(cur, ctx.currentTime) + lead } : { prev: plan, keep: currentIdx + 1 });
     if (wasLast) {
       // The playing song now mixes out instead of ending the set.
       cancel(lateTimer);
       if (plan[currentIdx].late) return endOfSet(cur);
       cancelFades(cur, ctx.currentTime + 0.1);
-      swapClip(cur, plan[currentIdx]).then(() => running && current === cur && scheduleNext());
+      swapClip(cur, plan[currentIdx]).then(() => {
+        if (!running || current !== cur) return;
+        isLast(currentIdx) ? endOfSet(cur) : scheduleNext();  // a warm song that got ready with nothing after it
+      });
       return;
     }
     if (!B) return;
@@ -514,6 +551,7 @@
 
   function stopMix() {
     running = false;
+    warming = null;
     timers = [];
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
     window.stopBeats?.();
@@ -573,10 +611,14 @@
     const fixedTo = isLast(currentIdx) ? currentIdx : currentIdx + 1;
     if (running && plan.length) {
       // The songs played, playing and lined up stay; the rest is planned to follow them.
-      const fixed = plan.slice(0, fixedTo + 1).map(s => s.t), ids = new Set(fixed.map(t => t.id));
+      // The latest copy of each song, so one that got ready since it was planned counts as ready.
+      const fixed = plan.slice(0, fixedTo + 1).map(s => songs.find(t => t.id === s.t.id) ?? s.t), ids = new Set(fixed.map(t => t.id));
       const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
       const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
-      replanLive(order.filter(ready));
+      const warm = warming && fixed.find(t => t.id === warming);
+      if (!warm) replanLive(order.filter(ready));
+      else if (ready(warm)) { warming = null; replanLive(order.filter(ready), EARLY_LEAD); }  // its parts swap in now
+      // else: still preparing, so the plan holds; nothing can mix out of it yet
       setlist = { order, ...planOrder.describe(order, shape) };
     } else setlist = planOrder(songs, shape);
     // The GPU splits the songs still waiting in the order they'll play.
@@ -595,17 +637,18 @@
       (setlist.steps[i] ? `<br><span class="muted ${setlist.steps[i].blend ? "" : "err"}">↓ ${stepNote(i)}</span>` : "") + "</li>").join("");
   };
 
-  $("mixPlay").onclick = () => {
+  function play() {
     ctx.resume();
     stopMix();
     showSetlist();
     if (!setlist.order.length) { $("mixNow").textContent = window.jamSongs ? "No jam song is analysed yet." : "Tick at least one song first."; return; }
     const order = setlist.order.filter(ready);
-    if (!order.length) { $("mixNow").textContent = "No song is ready yet. Wait for the first one to finish preparing."; return; }
     cache.clear();
+    if (!order.length) return warmStart(setlist.order[0]);
     plan = makePlan(order);
     startMix(0);
-  };
+  }
+  $("mixPlay").onclick = play;
   // Pause freezes the whole mix where it is, mid-song or mid-transition. It stops
   // the audio clock, which stops every scheduled fade, swap and beat with it.
   function setPaused(on) {
@@ -631,7 +674,7 @@
   // For checking beat alignment from the browser console.
   window.mixDebug = () => ({ plan, next, current, posAt, timeAt });
   // For the beat layer (beats.js).
-  window.mixState = () => ({ running, paused, current, currentIdx, next, posAt, timeAt });
+  window.mixState = () => ({ running, paused, current, currentIdx, next, posAt, timeAt, warming: !!warming });
   // For the app page, which draws the set from it.
   window.mixSetlist = () => setlist;
   window.mixMaster = master;

@@ -355,7 +355,8 @@ function tick() {
   $("stripB").hidden = $("stripZone").hidden = mixAt == null;
   if (mixAt != null) $("stripB").style.left = $("stripZone").style.left = `${(mixAt * 100).toFixed(2)}%`;
   let line;
-  if (st.next) {
+  if (st.warming) line = "Playing it while it gets ready. The mixing starts once it's ready, in about a minute.";
+  else if (st.next) {
     const b = songName(st.next.B.t), left = Math.ceil(st.next.tRide - now);
     line = left > 0 ? `${b.title}${b.artist ? ` by ${b.artist}` : ""} is next, in ${plural(left, "second")}.` : `Mixing into ${b.title}.`;
   } else line = order[st.currentIdx + 1] ? `Getting ${songName(order[st.currentIdx + 1]).title} ready.` : "Last song.";

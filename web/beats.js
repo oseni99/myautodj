@@ -229,7 +229,7 @@
   function scheduleSteps(st, d, from, to) {
     const a = d.t.analysis, kit = kitFor(d), beats = a.beats;
     // No steady beat, no kit for this genre, already too loud, or its own drums are enough.
-    if (a.groove === false || !kit || !layerFits(d.t) || drumsEnough(d.t)) return;
+    if (a.groove === false || !kit || !layerFits(d.t) || drumsEnough(d.t) || d.t.status !== "ready") return;  // nor on a song still preparing
     const kDown = 4 * beats.findIndex(b => Math.abs(b - a.downbeats[0]) < 0.01);
     // Start a little early, because a swung note can land in this window from a step just before it.
     const p0 = st.posAt(d, from - 0.06), p1 = st.posAt(d, to);

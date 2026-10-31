@@ -126,3 +126,44 @@ for (const action of ['mixStop', 'mixSkip', 'mixPlay']) {
     await settle();
   });
 }
+
+// A song added a moment ago: analysed (so it's in the set) but its parts aren't split yet.
+const preparing = id => Object.assign(song(id), { status: 'planned', stems: undefined, stem_seconds: undefined, url: `/data/${id}/original.opus` });
+
+test('a song still being prepared plays from its original, and its parts take over once ready', async () => {
+  const p = player([preparing('a')]);
+  p.world.plannable = t => !!t.analysis;
+  p.element('mixPlay').onclick();
+  await settle();
+  let st = p.world.mixState();
+  assert.equal(st.running && st.warming, true, 'playing, from the original');
+  assert.equal(st.current.t.id, 'a');
+  p.world.jamSongs = [preparing('a'), song('b')];  // another song gets ready first
+  p.world.showSetlist();
+  await settle();
+  st = p.world.mixState();
+  assert.equal(st.warming, true, 'the plan holds: nothing can mix out of a song without its parts');
+  assert.deepEqual(Array.from(p.world.mixDebug().plan, s => s.t.id), ['a']);
+  p.world.jamSongs = [song('a'), song('b')];  // now it's ready too
+  p.world.showSetlist();
+  await settle();
+  st = p.world.mixState();
+  assert.equal(st.warming, false);
+  assert.equal(st.current.t.status, 'ready', 'its parts swapped in, same deck');
+  assert.equal(st.next?.B.t.id, 'b', 'and the next song is lined up');
+});
+
+test('a song that is never ready by its end moves the set on to what is', async () => {
+  const p = player([preparing('a')]);
+  p.world.plannable = t => !!t.analysis;
+  p.element('mixPlay').onclick();
+  await settle();
+  p.world.jamSongs = [preparing('a'), song('b')];
+  p.world.showSetlist();
+  await settle();
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + 0.01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current?.t.id, 'b');
+});

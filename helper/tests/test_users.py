@@ -182,3 +182,14 @@ def test_a_youtube_add_records_when_each_step_started(server, deleted, monkeypat
     server._update(meta["id"], status="analysing")  # the same step again isn't a new start
     steps = server._read_meta(meta["id"])["timeline"]
     assert [s for s, _ in steps] == ["queued", "analysing"] and steps[0][1] <= steps[1][1]
+
+
+def test_a_song_can_be_heard_as_flac_while_it_is_prepared(server, deleted, tmp_path):
+    import subprocess
+    wav = tmp_path / "beep.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(wav)], check=True)
+    a, _ = sign_up(server, "ann")
+    tid = server._import(wav.read_bytes(), "Beep.wav", "ann")["id"]  # still queued: not ready yet
+    r = a.get(f"/api/tracks/{tid}/listen")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/flac" and r.content[:4] == b"fLaC"
+    assert a.get("/api/tracks/nosuchsong/listen").status_code == 404

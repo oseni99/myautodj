@@ -14,6 +14,7 @@ import queue
 import re
 import secrets
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -810,6 +811,20 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     buf = io.BytesIO()
     sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
     return Response(buf.getvalue(), media_type="audio/wav")
+
+
+@app.get("/api/tracks/{tid}/listen")
+def listen(tid: str):
+    """A song's original as FLAC, for a browser that can't decode its own format (an iPhone and .opus),
+    so it can play while it's still being prepared. Decoded losslessly: it sounds the same."""
+    if not _meta_path(tid).exists():
+        raise HTTPException(404)
+    src = storage.ensure(DATA / tid / _read_meta(tid)["file"])
+    if not src.is_file():
+        raise HTTPException(404)
+    flac = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-ar", str(SR), "-f", "flac", "-"],
+                          capture_output=True, check=True).stdout
+    return Response(flac, media_type="audio/flac")
 
 
 @app.get("/data/{path:path}")
