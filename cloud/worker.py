@@ -62,6 +62,16 @@ def finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None
     return {"analysis": stages.finish(tid, file, analysis, genre_lookup)}
 
 
+@app.function(gpu="T4", **CPU)
+def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None) -> dict:
+    """split, then finish, on one machine: it already holds the original and the fresh stems, so a
+    second machine's start-up and a second download of the stems (~70 MB) are skipped. Measured
+    on 2026-10-31, finishing on a machine of its own took 51 to 57 s of a song's ~2 minutes."""
+    result = split.local(tid, file)
+    result["analysis"] = finish.local(tid, file, analysis, genre_lookup)["analysis"]
+    return result
+
+
 @app.function(**CPU)
 def render(tid: str, start: float, end: float, curve: list) -> dict:
     """Key-locked stems along a tempo curve, as stretch.render returns them."""

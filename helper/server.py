@@ -247,9 +247,14 @@ def _split(tid: str) -> None:
     stems = [DATA / tid / f"{s}.flac" for s in ("drums", "bass", "other", "vocals")]
     if REMOTE:  # the worker uploads the stems itself; the Mac never needs them
         if "stems" not in meta or not all(storage.exists(f) for f in stems):
+            # One machine splits and finishes: no second start-up, no second download of the stems.
             _update(tid, status="splitting stems")
-            _update(tid, **_cloud("split").remote(tid, meta["file"]))
-        _advance(tid, "finishing")
+            lookup = _found.pop(tid).result() if tid in _found else meta.get("genre_lookup")
+            result = _cloud("split_and_finish").remote(tid, meta["file"], meta["analysis"], lookup)
+            _update(tid, genre_lookup=lookup, **{k: v for k, v in result.items() if k != "analysis"})
+            _advance(tid, "ready", analysis=result["analysis"])
+            return
+        _advance(tid, "finishing")  # stems from before (e.g. a restart): only the finishing is left
         return
     have = all(storage.ensure(f).exists() for f in stems) and "stems" in meta
     if not have:

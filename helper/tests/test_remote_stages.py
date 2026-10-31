@@ -25,7 +25,9 @@ class FakeModal:
     def __call__(self, name):
         results = {"analyse": {"analysis": {"camelot": "8A"}, "analysis_time": 1.0},
                    "split": {"stems": {"drums": "/data/x/drums.flac"}, "stem_seconds": 200.0},
-                   "finish": {"analysis": {"camelot": "8A", "hits": {}}}}
+                   "finish": {"analysis": {"camelot": "8A", "hits": {}}},
+                   "split_and_finish": {"stems": {"drums": "/data/x/drums.flac"}, "stem_seconds": 200.0,
+                                        "analysis": {"camelot": "8A", "hits": {}}}}
         return type("F", (), {"remote": lambda _, *a: self.calls.append(name) or results[name]})()
 
 
@@ -47,5 +49,25 @@ def test_a_song_goes_from_queued_to_ready_on_modal_alone(server, monkeypatch):
             break
         time.sleep(0.05)
     assert meta["status"] == "ready", f"song stopped at {meta['status']}: {meta.get('error')}"
-    assert fake.calls == ["analyse", "split", "finish"], f"each stage should go to Modal once, got {fake.calls}"
+    assert fake.calls == ["analyse", "split_and_finish"], f"analysis, then one machine splits and finishes, got {fake.calls}"
     assert meta["stem_seconds"] == 200.0 and meta["analysis"]["hits"] == {}, "Modal's results should land in meta.json"
+
+
+def test_a_song_whose_stems_exist_only_needs_finishing(server, monkeypatch):
+    fake = FakeModal()
+    monkeypatch.setattr(server, "REMOTE", True)
+    monkeypatch.setattr(server, "_cloud", fake)
+    monkeypatch.setattr(server.storage, "exists", lambda f: True)  # its stems are in the bucket already
+    tid = "remote2"
+    (server.DATA / tid).mkdir(parents=True)
+    (server.DATA / tid / "song.opus").write_bytes(b"audio")
+    server._write_meta(tid, {"id": tid, "file": "song.opus", "title": "song", "status": "planned", "genre_lookup": ["afrobeats"],
+                             "analysis": {"camelot": "8A"}, "stems": {"drums": "/data/remote2/drums.flac"}})
+    server._advance(tid, "planned")
+    for _ in range(100):
+        meta = server._read_meta(tid)
+        if meta["status"] in ("ready", "error"):
+            break
+        time.sleep(0.05)
+    assert meta["status"] == "ready", f"song stopped at {meta['status']}: {meta.get('error')}"
+    assert fake.calls == ["finish"], f"no second split, got {fake.calls}"
