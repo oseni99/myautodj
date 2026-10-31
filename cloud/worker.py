@@ -29,6 +29,9 @@ image = (modal.Image.debian_slim(python_version="3.11")
          .add_local_python_source("analysis", "genre", "stages", "storage", "stretch"))
 app = modal.App("mydj-worker", image=image, secrets=[modal.Secret.from_name("r2")])
 CPU = dict(cpu=4, memory=4096, timeout=600)
+# A call with an empty tid only starts a machine: the helper sends one when the app opens or Add is
+# tapped (_wake), so the real job finds it already up. Machines stay up a while after their last job.
+WARM = dict(scaledown_window=180)
 
 
 @app.function(gpu="T4", **CPU)
@@ -43,9 +46,11 @@ def split(tid: str, file: str) -> dict:
     return result
 
 
-@app.function(**CPU)
+@app.function(**CPU, **WARM)
 def analyse(tid: str, file: str, genre_lookup: list | None = None) -> dict:
     """The quick analysis that plans the song into a set."""
+    if not tid:
+        return {}
     import analysis
     import storage
     path = str(storage.ensure(storage.DATA / tid / file))
@@ -62,11 +67,13 @@ def finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None
     return {"analysis": stages.finish(tid, file, analysis, genre_lookup)}
 
 
-@app.function(gpu="T4", **CPU)
+@app.function(gpu="T4", **CPU, **WARM)
 def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None) -> dict:
     """split, then finish, on one machine: it already holds the original and the fresh stems, so a
     second machine's start-up and a second download of the stems (~70 MB) are skipped. Measured
     on 2026-10-31, finishing on a machine of its own took 51 to 57 s of a song's ~2 minutes."""
+    if not tid:
+        return {}
     result = split.local(tid, file)
     try:
         result["analysis"] = finish.local(tid, file, analysis, genre_lookup)["analysis"]
@@ -75,9 +82,11 @@ def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | N
     return result
 
 
-@app.function(**CPU)
+@app.function(**CPU, scaledown_window=300)  # a set asks for a render every song or two
 def render(tid: str, start: float, end: float, curve: list) -> dict:
     """Key-locked stems along a tempo curve, as stretch.render returns them."""
+    if not tid:
+        return {}
     import storage
     import stretch
     return stretch.render(storage.DATA / tid, f"/data/{tid}", start, end, curve)

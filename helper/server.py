@@ -188,6 +188,23 @@ def _cloud(name: str):
     return modal.Function.from_name("mydj-worker", name)
 
 
+_WAKE_ARGS = {"render": ("", 0, 0, []), "analyse": ("", ""), "split_and_finish": ("", "", {})}
+_woken: dict[str, float] = {}
+
+
+def _wake(*names: str) -> None:
+    """Start these cloud machines now, at most once a minute each, so the real job skips the start-up
+    (a cold render took 25 to 49 s, a warm one 1 to 2 s). The empty call returns at once."""
+    if not REMOTE:
+        return
+    now = time.time()
+    due = [n for n in names if now - _woken.get(n, 0) > 60]
+    for n in due:
+        _woken[n] = now
+    if due:
+        threading.Thread(target=lambda: [_cloud(n).spawn(*_WAKE_ARGS[n]) for n in due], daemon=True).start()
+
+
 def _advance(tid: str, status: str, **fields) -> None:
     """Move a song to `status` and hand it to the worker for that stage."""
     _update(tid, status=status, **fields)
@@ -548,6 +565,7 @@ def youtube_download(req: DownloadRequest, request: Request):
         return downloads[at]
     downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam,
                      "timeline": [["asked", round(time.time(), 1)]]}
+    _wake("analyse", "split_and_finish")  # they start while the song downloads
     _downloader.submit(_download, *at)
     return downloads[at]
 
@@ -982,6 +1000,7 @@ def _admin(request: Request) -> bool:
 
 @app.get("/api/me")
 def me(request: Request):
+    _wake("render")  # the app just opened: the first mix will want it
     return {"name": request.state.user, "admin": _admin(request)}
 
 

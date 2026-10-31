@@ -149,3 +149,19 @@ def test_finish_failure_keeps_stems_and_retry_finishes_without_resplitting(serve
     server._finish(tid)
     assert server._read_meta(tid)["status"] == "ready"
     assert calls == ["split", "finish", "finish"]
+
+
+def test_waking_starts_each_machine_once_a_minute_with_a_call_the_worker_skips(server, cloud_worker, monkeypatch):
+    spawned = []
+    real = {n: getattr(cloud_worker, n) for n in server._WAKE_ARGS}
+    monkeypatch.setattr(server, "REMOTE", True)
+    monkeypatch.setattr(server, "_woken", {})
+    monkeypatch.setattr(server, "_cloud", lambda n: SimpleNamespace(spawn=lambda *a: spawned.append((n, real[n].local(*a)))))
+    monkeypatch.setattr(server.threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))
+    server._wake("render")
+    server._wake("render", "analyse", "split_and_finish")
+    assert spawned == [("render", {}), ("analyse", {}), ("split_and_finish", {})], \
+        f"each machine woken once, and the worker returns at once on the empty call: {spawned}"
+    server._woken["render"] -= 61
+    server._wake("render")
+    assert spawned[-1] == ("render", {}) and len(spawned) == 4, "a minute later it can be woken again"
