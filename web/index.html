@@ -396,7 +396,7 @@ function drawSet() {
   const st = mixState(), order = setOrder(), jam = !!window.jamSongs;
   $("setSum").textContent = order.length ? `${plural(order.length, "song")}, about ${plural(minutes(order), "minute")}` : "No songs yet";
   $("setNote").hidden = !order.length;
-  $("setNote").textContent = jam ? "The jam's songs, in the order they'll play." : "Swipe a song left to take it out of the set.";
+  $("setNote").textContent = jam ? "The jam's songs, in the order they'll play. Swipe one left to take it out of the jam." : "Swipe a song left to take it out of the set.";
   $("setEdit").hidden = jam || !order.length;
   $("setList").classList.toggle("editing", setEditing);
   if (!order.length) return draw($("setList"), `<li class="hint">${jam ? "Nothing in the jam yet." : "Tick songs in your library and they show up here, in the order they'll play."}</li>`);
@@ -405,8 +405,8 @@ function drawSet() {
     const where = played ? "played" : playing ? "playing now" : i === order.length - 1 ? "last song" : "";
     const by = jam && window.jamBy.get(t.id) ? `added by ${window.jamBy.get(t.id)}` : "";
     const sub = !played && !playing && t.status !== "ready" ? null : [[n.artist, where].filter(Boolean).join(", "), by].filter(Boolean).join(" · ");
-    // Songs played, playing or already lined up can't come out; neither can a jam's (it's everyone's set).
-    const canRemove = !jam && !played && !playing && !(st.running && i === st.currentIdx + 1);
+    // Songs played, playing or already lined up can't come out. In a jam, out means out of the jam, for everyone.
+    const canRemove = !played && !playing && !(st.running && i === st.currentIdx + 1);
     const item = `<div class="item ${played ? "played" : playing ? "playing" : ""}">
       ${playing ? '<span class="dot"></span>' : ""}
       <div class="text"><span class="title clip">${esc(n.title)}</span>
@@ -424,10 +424,21 @@ $("setList").onclick = e => {
 swipeable($("setList"), { commit: 130, flick: true, act: (id, f) => takeOut(id, f.closest(".row")) });
 function takeOut(id, row) {
   const t = tracks.find(x => x.id === id) ?? window.jamSongs?.find(x => x.id === id);
+  const title = songName(t ?? { title: "Song" }).title, code = window.jamCode;
   row.classList.add("gone");  // fold the row away, then take it out
-  setTimeout(() => {
+  setTimeout(async () => {
+    if (code) {  // a jam's song comes out of the jam itself, for everyone; Undo puts it back
+      const r = await fetch(`/api/jams/${code}/songs/${id}`, { method: "DELETE" });
+      $("setList").dataset.html = "";  // redraw, so the row comes back if it stayed
+      await refresh();
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't take it out of the jam.");
+      return toast(`${title} is out of ${jamName(window.jam?.host ?? me)}`, "Undo", async () => {
+        await post(`/api/jams/${code}/songs/${id}/back`);
+        refresh();
+      });
+    }
     excluded.add(id); savePicks(); showSetlist(); drawSet(); drawLibrary();
-    toast(`${songName(t ?? { title: "Song" }).title} is out of the set`, "Undo", () => {
+    toast(`${title} is out of the set`, "Undo", () => {
       excluded.delete(id); savePicks(); showSetlist(); drawSet(); drawLibrary();
     });
   }, 200);

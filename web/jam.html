@@ -53,7 +53,7 @@
     </div>
     <div id="findBox" style="padding-top: 16px" hidden><button class="btn main" id="findYt"></button></div>
 
-    <h2 class="section-title">Your songs in this jam</h2>
+    <h2 class="section-title">Songs in this jam</h2>
     <ul class="list" id="mine" aria-live="polite"></ul>
 
     <h2 class="section-title">From your library</h2>
@@ -100,7 +100,7 @@ async function refresh() {
   document.title = `${jamName(state.host)} · mydj`;
   draw($("whose"), `<span class="clip">${esc(hostName(state.host))}</span><span>'s jam</span>`);  // a long name is cut short, "'s jam" stays
   $("jam").hidden = false;
-  const mine = state.songs.length + state.downloading.length;
+  const mine = state.songs.filter(s => s.mine).length + state.downloading.length;
   $("sub").textContent = mine ? `You've added ${mine} ${mine === 1 ? "song" : "songs"}` : "You're in. Add some songs.";
   const now = state.now && songName({ title: state.now });
   $("now").textContent = now ? now.title : `Nothing yet. ${hostName(state.host)} starts the mix.`;
@@ -110,7 +110,6 @@ async function refresh() {
   drawMine(); drawLibrary(); drawYt();
 }
 
-const STATUS = { ready: "Ready. It's in the jam.", error: "Couldn't prepare this song." };
 function drawMine() {
   const downloading = state.downloading.map(d => {
     const failed = d.status === "error", title = songName(d).title;
@@ -119,8 +118,14 @@ function drawMine() {
         : `<span class="progress"><span class="bar"><div style="transform: scaleX(${d.status === "downloading" ? d.progress : 0})"></div></span><span class="num">${d.status === "downloading" ? `Downloading ${Math.round(d.progress * 100)}%` : "Finding the audio"}</span></span>`}</div>
       ${failed ? `<button class="btn small" data-again="${esc(title)}">Find another</button>` : ""}</li>`;
   });
-  const songs = state.songs.map(s => `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(s).title)}</span>
-    <span class="sub ${s.status === "error" ? "err" : ""}">${STATUS[s.status] ?? "Getting it ready"}</span></div></li>`);
+  // Everyone's songs, newest first, as on the host's Jam tab. Yours also say how they're getting on.
+  const songs = state.songs.slice().reverse().map(s => {
+    const n = songName(s), by = s.mine ? "you" : s.by ?? "someone";
+    const how = s.status === "ready" ? "" : s.status === "error" ? ". Couldn't prepare it" : ", getting it ready";
+    return `<li class="item enter"><span class="initial" aria-hidden="true">${esc(by[0])}</span>
+      <div class="text"><span class="title clip">${esc(n.title)}</span>
+      <span class="sub clip ${s.status === "error" ? "err" : ""}">${esc(n.artist ? n.artist + ", " : "")}added by ${esc(by)}${s.mine ? esc(how) : ""}</span></div></li>`;
+  });
   draw($("mine"), [...downloading, ...songs].join("") || '<li class="hint">None yet. Add one from your library below, or search for it above.</li>');
 }
 

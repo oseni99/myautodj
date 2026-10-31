@@ -377,7 +377,7 @@ def _unused(tid: str) -> bool:
     """No person's list and no jam has the song. Call with _import_lock held."""
     with _users_lock, _jams_lock:
         return not any(tid in u["songs"] for u in _users.values()) and \
-            not any(s["id"] == tid for j in _jams.values() for s in j["songs"])
+            not any(s["id"] == tid for j in _jams.values() for s in j["songs"] + j.get("removed", []))
 
 
 def _trash(tid: str, meta: dict) -> None:
@@ -515,6 +515,7 @@ def _jam_add(code: str, tid: str, by: str | None, from_library: bool) -> bool:
             raise ValueError("This jam has ended.")
         if any(s["id"] == tid for s in jam["songs"]):
             return False
+        jam["removed"] = [s for s in jam.get("removed", []) if s["id"] != tid]  # added again after being taken out
         jam["songs"].append({"id": tid, "by": by, "added": time.time(), "from_library": from_library})
         jam["last_added"] = time.time()
         _save_jams()
@@ -539,7 +540,7 @@ def _end_jam(code: str) -> None:
         jam = _jams.pop(code, None)
         if jam:
             _save_jams()
-    for tid in {s["id"] for s in jam["songs"]} if jam else ():
+    for tid in {s["id"] for s in jam["songs"] + jam.get("removed", [])} if jam else ():
         _trash_when_done.add(tid)
         _trash_if_unused(tid)
 
@@ -628,14 +629,15 @@ def jam_exists(code: str, request: Request):
 
 @app.get("/api/jams/{code}")
 def jam_state(code: str, request: Request):
-    """What a guest sees: whose jam, what's playing, and their own songs with their progress."""
+    """What a guest sees: whose jam, what's playing, every song in it with who added it (the same jam
+    the host sees), and their own downloads still on the way."""
     jam, user = _member(code, request), request.state.user
     metas = {s["id"]: _read_meta(s["id"]) for s in jam["songs"] if _meta_path(s["id"]).exists()}
-    return {"code": code, "host": jam["host"], "in_jam": [s["id"] for s in jam["songs"]],  # everyone's, for "In the jam"
+    return {"code": code, "host": jam["host"], "in_jam": [s["id"] for s in jam["songs"]],
             "now": _title(metas[jam["now"]]) if jam["now"] in metas else None,
             "songs": [{"id": s["id"], "title": _title(metas[s["id"]]), "status": metas[s["id"]]["status"],
-                       "from_library": s["from_library"]}
-                      for s in jam["songs"] if s["by"] == user and s["id"] in metas],
+                       "by": s["by"], "mine": s["by"] == user, "from_library": s["from_library"]}
+                      for s in jam["songs"] if s["id"] in metas],
             "downloading": [d for (u, _, _), d in list(downloads.items())
                             if u == user and d.get("jam") == code and d["status"] != "done"]}
 
@@ -657,6 +659,41 @@ def add_to_jam(code: str, req: JamSong, request: Request):
         except ValueError as e:
             raise HTTPException(404, str(e))
     return {"added": req.id, "already": not new}
+
+
+@app.delete("/api/jams/{code}/songs/{tid}")
+def take_out_of_jam(code: str, tid: str, request: Request):
+    """The host takes a song out of the jam, for everyone. It's kept aside until the jam ends, so Undo
+    can put it back (and its files stay, even if nobody else has the song)."""
+    _hosted(code, request)
+    with _jams_lock:
+        jam = _jams.get(code)
+        if not jam:  # ended since the check above
+            raise HTTPException(404, "This jam has ended.")
+        out = [s for s in jam["songs"] if s["id"] == tid]
+        if not out:
+            raise HTTPException(404)
+        jam["songs"] = [s for s in jam["songs"] if s["id"] != tid]
+        jam["removed"] = jam.get("removed", []) + out
+        _save_jams()
+    return {"removed": tid}
+
+
+@app.post("/api/jams/{code}/songs/{tid}/back")
+def put_back_in_jam(code: str, tid: str, request: Request):
+    """Undo for taking a song out: it's back, still credited to whoever added it."""
+    _hosted(code, request)
+    with _jams_lock:
+        jam = _jams.get(code)
+        if not jam:  # ended since the check above
+            raise HTTPException(404, "This jam has ended.")
+        back = [s for s in jam.get("removed", []) if s["id"] == tid]
+        if not back:
+            raise HTTPException(404)
+        jam["removed"] = [s for s in jam["removed"] if s["id"] != tid]
+        jam["songs"] += back
+        _save_jams()
+    return {"back": tid}
 
 
 class NowPlaying(BaseModel):

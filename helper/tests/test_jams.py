@@ -152,3 +152,28 @@ def test_the_host_deletes_a_library_song_the_jam_still_plays(server, jam, delete
     assert tid not in ids(a), "gone from ann's library"
     assert [t["id"] for t in a.get("/api/jams/mine").json()["tracks"]] == [tid], "still in the jam, still playable"
     assert deleted == [], "its files stay while the jam has it"
+
+
+def test_the_host_takes_a_song_out_of_the_jam_for_everyone(server, jam, deleted):
+    a, b, code = jam
+    tid = ready(server, b"bob's pick", jam=code)  # a song only the jam has
+    server._jams[code]["songs"][-1]["by"] = "bob"
+    assert [s["by"] for s in b.get(f"/api/jams/{code}").json()["songs"]] == ["bob"]
+    assert b.delete(f"/api/jams/{code}/songs/{tid}").status_code == 403, "only the host takes songs out"
+    assert a.delete(f"/api/jams/{code}/songs/{tid}").status_code == 200
+    assert b.get(f"/api/jams/{code}").json()["songs"] == [], "gone for the guest too"
+    assert a.get("/api/jams/mine").json()["tracks"] == [], "and from the host's set"
+    assert server._unused(tid) is False and deleted == [], "kept aside: Undo still works"
+    assert a.post(f"/api/jams/{code}/songs/{tid}/back").status_code == 200
+    assert [s["by"] for s in b.get(f"/api/jams/{code}").json()["songs"]] == ["bob"], "back, still bob's"
+    a.delete(f"/api/jams/{code}/songs/{tid}")
+    a.delete(f"/api/jams/{code}")
+    assert deleted == [tid], "a song taken out is cleaned up when the jam ends"
+
+
+def test_guests_see_everyone_s_songs(server, jam):
+    a, b, code = jam
+    tid = ready(server, b"ann's own", user="ann")
+    a.post(f"/api/jams/{code}/songs", json={"id": tid})
+    songs = b.get(f"/api/jams/{code}").json()["songs"]
+    assert [(s["by"], s["mine"]) for s in songs] == [("ann", False)], "bob sees ann's song, marked as hers"
