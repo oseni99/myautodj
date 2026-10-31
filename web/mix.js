@@ -619,7 +619,9 @@
   // For checking beat alignment from the browser console.
   window.mixDebug = () => ({ plan, next, current, posAt, timeAt });
   // For the beat layer (beats.js).
-  window.mixState = () => ({ running, current, next, posAt, timeAt });
+  window.mixState = () => ({ running, paused, current, currentIdx, next, posAt, timeAt });
+  // For the app page, which draws the set from it.
+  window.mixSetlist = () => setlist;
   window.mixMaster = master;
   window.mixOutput = ceiling; // the very end of the chain, for level checks
 

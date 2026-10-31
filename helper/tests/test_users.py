@@ -49,7 +49,7 @@ def test_sign_up_needs_the_invite(server, deleted, monkeypatch):
 def test_first_account_gets_every_song_the_second_none(server, deleted):
     old = server._import(b"an old song", "Old.mp3")["id"]
     a, r = sign_up(server, "Ann")
-    assert r.json()["name"] == "ann" and a.get("/api/me").json() == {"name": "ann"}, "names are lowercased"
+    assert r.json()["name"] == "ann" and a.get("/api/me").json()["name"] == "ann", "names are lowercased"
     assert old in ids(a), "the first account has the songs already there"
     b, _ = sign_up(server, "bob")
     assert ids(b) == [], "the second account starts empty"
@@ -110,3 +110,13 @@ def test_a_video_someone_already_has_is_not_downloaded_again(server, deleted, mo
     state = server.downloads[("bob", "sameVideo01")]
     assert (state["status"], state.get("track_id")) == ("done", tid), f"bob should get ann's song at once, got {state}"
     assert ids(b) == [tid] and tid in ids(a), "it's on both lists, stored once"
+
+
+def test_only_admins_open_the_bench(server, deleted, monkeypatch):
+    monkeypatch.setattr(server, "ADMINS", {"ann"})
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    assert a.get("/bench").status_code == 200 and a.get("/api/me").json()["admin"], "an admin gets the bench"
+    assert b.get("/bench").status_code == 404 and not b.get("/api/me").json()["admin"], "anyone else doesn't"
+    out = TestClient(server.app, base_url="https://testserver")
+    assert out.get("/bench", follow_redirects=False).headers["location"] == "/login", "signed out: to sign-in"

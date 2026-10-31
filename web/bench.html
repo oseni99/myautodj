@@ -107,22 +107,17 @@
   <p class="muted">Click a phrase to jump to it. Use Beat click to check the beat grid: the high beep should land on the "1" of each bar.</p>
 </div>
 
+<script src="/web/library.js"></script>
 <script>
-const API = "";
-const STEMS = ["drums", "bass", "other", "vocals"];
-let tracks = [], sel = null;
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-// Analysed enough to place in the set; it can play once its status is "ready" (stems split).
-const plannable = t => t.analysis?.camelot && t.status !== "error";
+let sel = null;
 
 // Signed in only on the cloud; locally there's one shared library and no name.
 fetch(API + "/api/me").then(r => r.json()).then(({ name }) => {
   if (!name) return;
   const who = document.getElementById("who");
-  who.innerHTML = `Signed in as ${esc(name)} · <a href="#">Log out</a>`;
+  who.innerHTML = `Signed in as ${esc(name)} · <a href="/">Back to the app</a> · <a href="#">Log out</a>`;
   who.hidden = false;
-  who.querySelector("a").onclick = async e => {
+  who.querySelector("a[href='#']").onclick = async e => {
     e.preventDefault();
     await fetch(API + "/api/logout", { method: "POST" });
     location.replace("/login");
@@ -145,17 +140,8 @@ async function upload(files) {
 }
 
 async function refresh() {
-  tracks = await (await fetch(API + "/api/tracks")).json();
-  // Someone else signed in from another tab: this page still holds the last person's queue and ticks.
-  if (cookieName() !== me) return location.reload();
-  // Tick before inMix first sees the track, or it would start unticked.
-  const joined = tracks.filter(t => plannable(t) && incoming.some(i => i.id === t.youtube_id));
-  if (joined.length) {
-    for (const t of joined) { seen.add(t.id); excluded.delete(t.id); }
-    incoming = incoming.filter(i => !joined.some(t => t.youtube_id === i.id));
-    savePicks(); saveIncoming();
-  }
-  if (me) await refreshJam();
+  if (!await loadTracks()) return;
+  if (me) showJam();
   const rows = document.getElementById("rows");
   if (rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return; // don't close a genre menu mid-pick
   rows.innerHTML = "";
@@ -219,15 +205,8 @@ async function showPreparing() {
   }).join("") + "</ul>";
 }
 // ---------- jam ----------
-// While you host a jam, the set is the jam's songs (mix.js reads window.jamSongs) and YouTube
-// adds go to the jam (youtube.js reads window.jamCode). Signed in only: guests need accounts.
-async function refreshJam() {
-  const r = await fetch(API + "/api/jams/mine");
-  const jam = r.ok ? await r.json() : null;  // refused (no sign-in, e.g. locally): no jam
-  window.jamCode = jam?.code;
-  window.jamSongs = jam?.tracks ?? null;
-  window.jamBy = new Map(jam?.songs.map(s => [s.id, s.by]) ?? []);  // who added each song
-  const el = id => document.getElementById(id);
+function showJam() {
+  const jam = window.jam, el = id => document.getElementById(id);
   el("jamBox").hidden = false;
   el("jamStart").hidden = !!jam;
   el("jamOn").hidden = !jam;
@@ -239,9 +218,6 @@ async function refreshJam() {
   }
   const g = jam.guests.length;
   el("jamInfo").textContent = `${g} ${g === 1 ? "guest" : "guests"} · ${jam.tracks.length} songs. The set is the jam's songs; your ticks come back when it ends.`;
-  const st = window.mixState?.(), now = st?.running ? st.current?.t.id ?? null : null;
-  if (now !== jam.now)  // what the guests' pages show as playing
-    fetch(`/api/jams/${jam.code}/now`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: now }) });
 }
 document.querySelector("#jamStart button").onclick = async () => { await fetch(API + "/api/jams", { method: "POST" }); refresh(); };
 document.getElementById("jamEnd").onclick = async () => {
@@ -252,47 +228,10 @@ document.getElementById("jamEnd").onclick = async () => {
   refresh();
 };
 
-// Each person's queued songs and ticks are kept under their name, so whoever signs in next on this
-// browser never inherits them. The server sets the readable mydj_name cookie; locally there's none.
-const cookieName = () => (document.cookie.match(/(?:^|; )mydj_name=([^;]*)/) || [])[1] || "";
-const me = cookieName();
-function storeKey(key) {
-  const mine = me ? `${key}:${me}` : key;
-  try {  // lists saved before names existed belong to whoever signs in first
-    if (mine !== key && localStorage.getItem(key) && !localStorage.getItem(mine)) {
-      localStorage.setItem(mine, localStorage.getItem(key)); localStorage.removeItem(key);
-    }
-  } catch {}
-  return mine;
-}
-const INCOMING = storeKey("incoming"), PICKED = storeKey("picked");
-// Playlist songs that join the mix by themselves once they're analysed.
-let incoming = [];
-try { incoming = JSON.parse(localStorage.getItem(INCOMING) || "[]"); } catch {}
-const saveIncoming = () => { try { localStorage.setItem(INCOMING, JSON.stringify(incoming)); } catch {} };
-window.addIncoming = items => {
-  for (const i of items) if (!incoming.some(x => x.id === i.id)) incoming.push(i);
-  saveIncoming(); refresh();
-};
-// Songs left out of the mix: every song until you tick it. Your ticks are
-// remembered in this browser.
-let picked = new Set();
-try { picked = new Set(JSON.parse(localStorage.getItem(PICKED) || "[]")); } catch {}
-const excluded = new Set(), seen = new Set();
-const inMix = t => {
-  if (!seen.has(t.id)) { seen.add(t.id); if (!picked.has(t.id)) excluded.add(t.id); }
-  return !excluded.has(t.id);
-};
-const savePicks = () => { try { localStorage.setItem(PICKED, JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 document.getElementById("clearSet").onclick = () => { seen.forEach(id => excluded.add(id)); incoming = []; saveIncoming(); savePicks(); refresh(); };
-// Not while the tab is hidden: each request keeps the cloud app (and its bill) running.
-setInterval(() => document.hidden || refresh(), 2000);
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
 refresh();
 
 // ---------- player ----------
-const ctx = new AudioContext();
-if (navigator.audioSession) navigator.audioSession.type = "playback";  // iPhone: play like a music app, even with the silent switch on
 let buffers = {}, gains = {}, sources = [], startedAt = 0, offset = 0, playing = false;
 let useStems = true, stemOn = { drums: true, bass: true, other: true, vocals: true }, clickOn = false, clickTimer = null;
 

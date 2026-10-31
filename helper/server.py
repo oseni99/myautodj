@@ -43,6 +43,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
 KEY = os.environ.get("MYDJ_KEY", "")  # when set, everyone signs in, and it signs their cookie
 INVITE = os.environ.get("MYDJ_INVITE", "")  # needed to sign up; unset, sign-up is closed
+ADMINS = {n.strip().lower() for n in os.environ.get("MYDJ_ADMINS", "").split(",") if n.strip()}  # may open /bench
 
 app = FastAPI()
 
@@ -106,7 +107,7 @@ async def _sign_in_check(request, call_next):
     if KEY:
         request.state.user = _cookie_user(request)
         if not request.state.user and request.url.path not in OPEN:
-            if request.url.path == "/":
+            if request.url.path in ("/", "/bench"):
                 return RedirectResponse("/login", 303)
             if request.url.path.startswith("/jam/"):  # a scanned jam code: sign in, then join
                 return RedirectResponse("/login?next=" + quote(request.url.path), 303)
@@ -796,9 +797,13 @@ def logout():
     return response
 
 
+def _admin(request: Request) -> bool:
+    return not KEY or request.state.user in ADMINS  # sign-in off (local): it's your own machine
+
+
 @app.get("/api/me")
 def me(request: Request):
-    return {"name": request.state.user}
+    return {"name": request.state.user, "admin": _admin(request)}
 
 
 @app.get("/login")
@@ -822,3 +827,11 @@ app.mount("/web", StaticFiles(directory=WEB), name="web")
 @app.get("/")
 def index():
     return _page("index.html")
+
+
+@app.get("/bench")
+def bench(request: Request):
+    """The test bench: every technical detail, for working on the mixer."""
+    if not _admin(request):
+        raise HTTPException(404)
+    return _page("bench.html")
