@@ -72,6 +72,14 @@
         <button class="btn" id="libEdit">Edit</button>
       </div>
     </div>
+    <button class="jam-banner" id="hostBanner" hidden>
+      <span class="dot"></span>
+      <span style="display: flex; flex-direction: column; flex: 1; min-width: 0">
+        <span class="jam-name" style="font-weight: 500"><span style="flex-shrink: 0; white-space: pre">You're hosting </span><span class="clip" id="hostBannerName"></span><span>'s jam</span></span>
+        <span class="sub">Songs you add here go into the jam's set.</span>
+      </span>
+      <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" style="color: var(--text3)"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>
+    </button>
     <form class="find" id="find" role="search">
       <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>
       <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new ones on YouTube">
@@ -102,7 +110,7 @@
   <section class="view" id="vJam" aria-label="Jam" hidden>
     <div class="head">
       <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
-        <h1 id="jamTitle">Jam</h1>
+        <h1 class="jam-name" id="jamTitle">Jam</h1>
         <p class="sub num" id="jamSub">No jam running</p>
       </div>
       <button class="btn" id="jamEnd" hidden>End jam</button>
@@ -115,11 +123,14 @@
     <form class="card" id="jamJoin" style="margin-top: 16px">
       <h2 style="font-size: 20px; line-height: 28px; font-weight: 600">Join a friend's jam</h2>
       <p style="color: var(--text2)">Can't scan their code? Type the six letters and numbers under it.</p>
-      <div style="display: flex; gap: 8px">
-        <input class="field num" id="joinCode" inputmode="text" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="6" placeholder="e.g. wdtqds" aria-label="Jam code" style="flex: 1; min-width: 0; letter-spacing: 0.08em">
-        <button class="btn main">Join</button>
-      </div>
-      <p class="sub err" id="joinMsg" hidden></p>
+      <label class="codebox">
+        <span class="sr">Jam code</span>
+        <span class="cells num" id="joinCells" aria-hidden="true"></span>
+        <input id="joinCode" maxlength="6" autocapitalize="none" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="sub err" id="joinMsg" role="alert" hidden>No jam with that code is running. Check the code with your friend, or ask them to start a new jam.</p>
+      <a class="btn main" id="joinOpen" style="min-height: 48px" hidden></a>
+      <button class="btn main" id="joinGo" style="min-height: 48px" disabled>Join</button>
     </form>
     <div id="jamLive" hidden>
       <div class="card enter" style="flex-direction: row; align-items: center">
@@ -172,9 +183,78 @@
 const $ = id => document.getElementById(id);
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-// Draws only when the markup changed, so a 2-second refresh doesn't reset what you're touching.
-const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
-const jamName = host => `${host[0].toUpperCase()}${host.slice(1)}'s jam`;
+// Draws only when the markup changed, so a 2-second refresh doesn't reset what you're touching,
+// and never mid-swipe.
+const draw = (el, html) => { if (el.dataset.html !== html && !swipes[el.id]?.drag) { el.dataset.html = html; el.innerHTML = html; } };
+
+// ---------- swipe ----------
+// A row follows the finger left, with a red button behind it. On release: past `commit` px, or a real
+// flick where `flick` allows it, runs `act`; past half the button leaves it open; less snaps back.
+// (0.4 px/ms for a flick: Emil's 0.11 suits toasts, but here a slow drag must only open the button.)
+const BTN = 104, swipes = {};
+const swipeRow = (list, id, edit, back, content) => {
+  const open = edit || swipes[list]?.open === id;
+  return `<div class="swipe-wrap"><div class="swipe-back">${back.replace("<button", `<button tabindex="${open ? 0 : -1}"`)}</div>`
+    + `<div class="swipe-front" data-id="${id}"${open ? ` style="transform: translateX(-${BTN}px)"` : ""}>${content}</div></div>`;
+};
+function swipeable(list, { commit, flick, act }) {
+  const s = swipes[list.id] = { open: null, drag: null, moved: false };
+  // The button behind a row can be reached with the keyboard only while it shows.
+  const reach = (f, on) => { const b = f.previousElementSibling?.querySelector("button"); if (b) b.tabIndex = on ? 0 : -1; };
+  const close = () => {
+    const f = s.open && list.querySelector(`.swipe-front[data-id="${s.open}"]`);
+    if (f) { f.style.transform = ""; reach(f, false); }
+    s.open = null;
+  };
+  list.addEventListener("pointerdown", e => {
+    const f = e.target.closest(".swipe-front");
+    s.moved = false;
+    if (!f) return;
+    if (s.open && s.open !== f.dataset.id) close();
+    s.drag = { f, id: f.dataset.id, x0: e.clientX, y0: e.clientY, t0: performance.now(), base: s.open === f.dataset.id ? -BTN : 0, nx: 0, axis: null };
+  });
+  list.addEventListener("pointermove", e => {
+    const d = s.drag;
+    if (!d) return;
+    const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.axis) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { d.axis = "x"; s.moved = true; d.f.classList.add("dragging"); d.f.setPointerCapture?.(e.pointerId); }
+      else if (Math.abs(dy) > 8) d.axis = "y";  // a scroll: the page keeps it
+    }
+    if (d.axis !== "x") return;
+    d.nx = d.base + dx;
+    if (d.nx > 0) d.nx *= 0.2;  // friction past the edge, not a hard stop
+    d.f.style.transform = `translateX(${d.nx}px)`;
+  });
+  const end = e => {
+    const d = s.drag;
+    s.drag = null;
+    if (!d || d.axis !== "x") return;
+    d.f.classList.remove("dragging");
+    const v = (d.x0 - e.clientX) / Math.max(1, performance.now() - d.t0);
+    if (d.nx < -commit || (flick && v > 0.4 && d.nx < -40)) {
+      d.f.style.transform = "translateX(-110%)";
+      s.open = null;
+      return setTimeout(() => act(d.id, d.f), 200);
+    }
+    s.open = d.nx < -BTN / 2 || (v > 0.11 && d.nx < -16) ? d.id : null;
+    d.f.style.transform = s.open ? `translateX(-${BTN}px)` : "";
+    reach(d.f, !!s.open);
+  };
+  list.addEventListener("pointerup", end);
+  list.addEventListener("pointercancel", end);
+  // A swipe that ends on a row must not also tap it, and a tap on an open row closes it.
+  list.addEventListener("click", e => {
+    const f = e.target.closest(".swipe-front");
+    if (s.moved || (f && s.open === f.dataset.id && !list.classList.contains("editing"))) {
+      e.preventDefault(); e.stopPropagation();
+      if (!s.moved) close();
+      s.moved = false;
+    }
+  }, true);
+}
+const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
+const jamName = host => `${hostName(host)}'s jam`;
 const STAGE = { queued: "Waiting its turn", analysing: "Listening to it", planned: "Splitting it into parts", finishing: "Almost ready" };
 const getting = t => STAGE[t.status] ?? "Getting it ready";
 
@@ -317,41 +397,48 @@ $("setEdit").onclick = () => { setEditing = !setEditing; $("setEdit").textConten
 function drawSet() {
   const st = mixState(), order = setOrder(), jam = !!window.jamSongs;
   $("setSum").textContent = order.length ? `${plural(order.length, "song")}, about ${plural(minutes(order), "minute")}` : "No songs yet";
-  $("setNote").hidden = !jam;
-  $("setNote").textContent = "The jam's songs, in the order they'll play.";
+  $("setNote").hidden = !order.length;
+  $("setNote").textContent = jam ? "The jam's songs, in the order they'll play." : "Swipe a song left to take it out of the set.";
   $("setEdit").hidden = jam || !order.length;
+  $("setList").classList.toggle("editing", setEditing);
   if (!order.length) return draw($("setList"), `<li class="hint">${jam ? "Nothing in the jam yet." : "Tick songs in your library and they show up here, in the order they'll play."}</li>`);
   draw($("setList"), order.map((t, i) => {
     const n = songName(t), played = st.running && i < st.currentIdx, playing = st.running && i === st.currentIdx;
     const where = played ? "played" : playing ? "playing now" : i === order.length - 1 ? "last song" : "";
     const by = jam && window.jamBy.get(t.id) ? `added by ${window.jamBy.get(t.id)}` : "";
     const sub = !played && !playing && t.status !== "ready" ? null : [[n.artist, where].filter(Boolean).join(", "), by].filter(Boolean).join(" · ");
-    const canRemove = setEditing && !played && !playing && !(st.running && i === st.currentIdx + 1);
-    return `<li class="row" data-id="${t.id}"><div><div class="item ${played ? "played" : playing ? "playing" : ""}">
+    // Songs played, playing or already lined up can't come out; neither can a jam's (it's everyone's set).
+    const canRemove = !jam && !played && !playing && !(st.running && i === st.currentIdx + 1);
+    const item = `<div class="item ${played ? "played" : playing ? "playing" : ""}">
       ${playing ? '<span class="dot"></span>' : ""}
       <div class="text"><span class="title clip">${esc(n.title)}</span>
-        ${sub == null ? `<span class="progress"><span>${getting(t)}</span></span>` : `<span class="sub clip">${esc(sub || " ")}</span>`}</div>
-      ${canRemove ? `<button class="btn square small" data-out="${t.id}" aria-label="Take ${esc(n.title)} out of the set"><svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button>` : ""}
-    </div></div></li>`;
+        ${sub == null ? `<span class="progress"><span>${getting(t)}</span></span>` : `<span class="sub clip">${esc(sub || " ")}</span>`}</div></div>`;
+    return `<li class="row" data-id="${t.id}"><div>${canRemove
+      ? swipeRow("setList", t.id, setEditing, `<button data-out="${t.id}" aria-label="Take ${esc(n.title)} out of the set">Take out</button>`, item)
+      : item}</div></li>`;
   }).join(""));
 }
 $("setList").onclick = e => {
   const b = e.target.closest("button[data-out]");
-  if (!b) return;
-  const id = b.dataset.out, t = tracks.find(x => x.id === id);
-  b.closest(".row").classList.add("gone");  // fold the row away, then take it out
+  if (b) takeOut(b.dataset.out, b.closest(".row"));
+};
+// Taking a song out can be undone, so a flick or a long swipe does it straight away.
+swipeable($("setList"), { commit: 130, flick: true, act: (id, f) => takeOut(id, f.closest(".row")) });
+function takeOut(id, row) {
+  const t = tracks.find(x => x.id === id) ?? window.jamSongs?.find(x => x.id === id);
+  row.classList.add("gone");  // fold the row away, then take it out
   setTimeout(() => {
     excluded.add(id); savePicks(); showSetlist(); drawSet(); drawLibrary();
     toast(`${songName(t ?? { title: "Song" }).title} is out of the set`, "Undo", () => {
       excluded.delete(id); savePicks(); showSetlist(); drawSet(); drawLibrary();
     });
   }, 200);
-};
+}
 
 // ---------- library ----------
-let libEditing = false, confirmDelete = null, yt = { q: "", results: [], note: "", link: false, busy: false }, dl = {};
+let libEditing = false, yt = { q: "", results: [], note: "", link: false, busy: false }, dl = {};
 const dlKey = (id, jam = window.jamCode ?? "") => `${jam}:${id}`;
-$("libEdit").onclick = () => { libEditing = !libEditing; confirmDelete = null; $("libEdit").textContent = libEditing ? "Done" : "Edit"; drawLibrary(); };
+$("libEdit").onclick = () => { libEditing = !libEditing; $("libEdit").textContent = libEditing ? "Done" : "Edit"; drawLibrary(); };
 const query = () => $("q").value.trim();
 const isLink = q => /^https?:\/\//i.test(q);
 $("q").oninput = () => { if (query() !== yt.q) yt.results = [], yt.note = ""; drawLibrary(); };
@@ -403,11 +490,14 @@ function drawLibrary() {
   const q = query(), ql = q.toLowerCase(), link = isLink(q), jam = !!window.jamCode;
   for (const t of tracks) if (plannable(t)) inMix(t);  // sets up each song's tick
   const inSet = tracks.filter(t => plannable(t) && !excluded.has(t.id)).length;
-  $("libCount").textContent = jam ? "" : `${inSet} in tonight's set`;
+  $("libCount").textContent = jam ? `${tracks.filter(t => window.jamBy.has(t.id)).length} of yours in the jam` : `${inSet} in tonight's set`;
   $("qClear").hidden = !q;
-  $("libEdit").hidden = !tracks.length;
-  $("libHint").textContent = jam ? `You're hosting ${jamName(window.jam.host)}: add your songs to it, or find new ones for it above.`
-    : tracks.length ? "Tick a song to put it in tonight's set." : "";
+  $("libEdit").hidden = jam || !tracks.length;
+  $("hostBanner").hidden = !jam;
+  if (jam) $("hostBannerName").textContent = hostName(window.jam.host);
+  $("libHint").hidden = jam;
+  $("libHint").textContent = tracks.length ? "Tick a song to put it in tonight's set. Swipe it left to delete it." : "";
+  $("songs").classList.toggle("editing", libEditing);
 
   // YouTube results
   const showYt = yt.q && yt.q === q && yt.jam === (window.jamCode ?? "") && (yt.busy || yt.results.length || yt.note);
@@ -443,20 +533,19 @@ function drawLibrary() {
   const st = mixState(), busy = id => st.running && (st.current?.t.id === id || st.next?.B.t.id === id);
   draw($("songs"), mine.map(t => {
     const n = songName(t), ok = plannable(t), err = t.status === "error";
-    const del = libEditing ? (confirmDelete === t.id
-      ? `<button class="btn small danger" data-del="${t.id}">Delete</button>`
-      : `<button class="btn square small" data-ask="${t.id}" aria-label="Delete ${esc(n.title)}"><svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg></button>`) : "";
     const status = err ? `<span class="sub err">${esc(t.error ? "Couldn't prepare this song." : "Something went wrong with this song.")}</span>`
-      : t.status !== "ready" ? `<span class="progress"><span>${getting(t)}</span></span>`
+      : t.status !== "ready" ? (jam ? '<span class="sub">Getting it ready. You can add it once it\'s ready.</span>' : `<span class="progress"><span>${getting(t)}</span></span>`)
       : `<span class="sub clip">${esc(n.artist || " ")}</span>`;
     // Hosting a jam: the set is the jam's songs, so each of yours can be added to it instead of ticked.
-    const toJam = !jam || libEditing || t.status !== "ready" ? ""
-      : window.jamBy.has(t.id) ? '<button class="btn small" disabled>In the jam</button>'
-      : `<button class="btn small" data-jamadd="${t.id}">Add to jam</button>`;
-    return `<li><label class="item song">
+    const toJam = !jam || t.status !== "ready" ? ""
+      : window.jamBy.has(t.id) ? '<button class="btn small ghost" style="min-width: 104px" disabled>In the jam</button>'
+      : `<button class="btn small" style="min-width: 104px" data-jamadd="${t.id}">${jamAdding.has(t.id) ? "Adding" : "Add to jam"}</button>`;
+    const row = `<label class="item song">
       ${jam ? "" : `<input type="checkbox" data-tick="${t.id}" ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
       <div class="text"><span class="title clip">${esc(n.title)}</span>${status}</div>
-      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}${del}</label></li>`;
+      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}</label>`;
+    // Your own library: swipe a song left (or press Edit) for its Delete button. Not during a jam.
+    return `<li>${jam ? row : swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
   }).join(""));
 
   const none = q && !link && !mine.length;
@@ -472,31 +561,38 @@ $("songs").onchange = e => {
   excluded[e.target.checked ? "delete" : "add"](id);  // no animation: you tick songs a lot
   savePicks(); showSetlist(); drawLibrary(); drawSet();
 };
+const jamAdding = new Set();
 $("songs").onclick = async e => {
-  const ask = e.target.closest("button[data-ask]"), del = e.target.closest("button[data-del]"), add = e.target.closest("button[data-jamadd]");
-  if (ask || del || add) e.preventDefault();  // a button inside the label would tick the box too
+  const del = e.target.closest("button[data-del]"), add = e.target.closest("button[data-jamadd]");
+  if (del || add) e.preventDefault();  // a button inside the label would tick the box too
   if (add) {
-    add.disabled = true;
-    const r = await post(`/api/jams/${window.jamCode}/songs`, { id: add.dataset.jamadd });
-    if (!r.ok) toast((await r.json().catch(() => ({}))).detail ?? "Couldn't add it to the jam.");
+    const id = add.dataset.jamadd, t = tracks.find(x => x.id === id);
+    jamAdding.add(id); drawLibrary();
+    const r = await post(`/api/jams/${window.jamCode}/songs`, { id });
+    jamAdding.delete(id);
+    toast(r.ok ? `${songName(t ?? { title: "It" }).title} is in ${jamName(window.jam.host)}` : (await r.json().catch(() => ({}))).detail ?? "Couldn't add it to the jam.");
     return refresh();
   }
-  if (ask) { confirmDelete = ask.dataset.ask; return drawLibrary(); }
-  if (!del) return;
-  const id = del.dataset.del, st = mixState();
-  if (st.running && (st.current?.t.id === id || st.next?.B.t.id === id)) return toast("This song is playing or lined up next. Stop the mix first.");
+  if (del) return deleteSong(del.dataset.del);
+};
+async function deleteSong(id) {
+  const st = mixState(), t = tracks.find(x => x.id === id);
+  const done = message => { if (message) toast(message); $("songs").dataset.html = ""; refresh(); };  // redraw, so a swiped row comes back if it stays
+  if (st.running && (st.current?.t.id === id || st.next?.B.t.id === id)) return done("This song is playing or lined up next. Stop the mix first.");
   const r = await fetch(`/api/tracks/${id}`, { method: "DELETE" });
-  if (!r.ok && r.status !== 404) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
-  const youtubeId = tracks.find(t => t.id === id)?.youtube_id;
+  if (!r.ok && r.status !== 404) return done((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
+  const youtubeId = t?.youtube_id;
   if (youtubeId) {
     delete dl[dlKey(youtubeId, "")];
     if (!window.jamCode) for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
     incoming = incoming.filter(i => i.id !== youtubeId);
     saveIncoming();
   }
-  confirmDelete = null;
-  refresh();
-};
+  done(`${songName(t ?? { title: "Song" }).title} deleted. Search for it to add it again.`);
+}
+// Deleting can't be undone: a swipe only opens Delete, and only a long, hard one deletes straight away.
+swipeable($("songs"), { commit: 260, flick: false, act: id => deleteSong(id) });
+$("hostBanner").onclick = () => showTab("vJam");
 $("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && (!dl[dlKey(r.id)] || dl[dlKey(r.id)].status === "error"))); };
 $("ytList").onclick = e => { const b = e.target.closest("button[data-add]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.add)]); };
 $("onWay").onclick = e => {
@@ -511,7 +607,7 @@ function drawJam() {
   $("jamIdle").hidden = $("jamJoin").hidden = !!jam;
   $("jamLive").hidden = $("jamEnd").hidden = !jam;
   $("jamStart").disabled = !me;
-  $("jamTitle").textContent = jam ? jamName(jam.host) : "Jam";
+  draw($("jamTitle"), jam ? `<span class="clip">${esc(hostName(jam.host))}</span><span>'s jam</span>` : "Jam");
   if (!me) $("jamSub").textContent = "Jams need sign-in";
   if (!jam) { if (me) $("jamSub").textContent = "No jam running"; return; }
   if ($("jamCode").textContent !== jam.code) {
@@ -530,15 +626,38 @@ function drawJam() {
 }
 $("jamStart").onclick = async () => { await post("/api/jams"); refresh(); };
 $("jamAdd").onclick = () => showTab("vLib");  // the host adds from their own library, in the app
+// Join by typing the code: six boxes, filled as you type, with the real input lying invisibly on top.
+let joinFocused = false;
+function drawJoin(state = "idle") {
+  const code = $("joinCode").value;
+  draw($("joinCells"), [...code.padEnd(6, " ")].map((ch, i) =>
+    `<span class="${joinFocused && i === Math.min(code.length, 5) ? "on" : ""}">${esc(ch.trim())}</span>`).join(""));
+  $("joinCells").classList.toggle("bad", state === "missing");
+  $("joinMsg").hidden = state !== "missing";
+  $("joinGo").hidden = state === "found";
+  $("joinOpen").hidden = state !== "found";
+  $("joinGo").disabled = code.length < 6 || state === "checking";
+  $("joinGo").textContent = state === "checking" ? "Checking the code" : "Join";
+}
+$("joinCode").oninput = () => {
+  // only what a code can hold: no 0, o, 1, i or l, which are easy to misread
+  $("joinCode").value = $("joinCode").value.toLowerCase().replace(/[^a-hjkmnp-z2-9]/g, "").slice(0, 6);
+  drawJoin();
+};
+$("joinCode").onfocus = () => { joinFocused = true; drawJoin(); };
+$("joinCode").onblur = () => { joinFocused = false; drawJoin(); };
 $("jamJoin").onsubmit = async e => {
   e.preventDefault();
-  const code = $("joinCode").value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-  const say = text => { $("joinMsg").textContent = text; $("joinMsg").hidden = !text; };
-  if (!/^[a-z0-9]{6}$/.test(code)) return say("Jam codes are six letters and numbers.");
-  const r = await fetch(`/api/jams/${code}/exists`);
-  if (!r.ok) return say("No jam with that code is running. Check it with your friend.");
-  location.href = `/jam/${code}`;
+  const code = $("joinCode").value;
+  if (code.length < 6) return;
+  drawJoin("checking");
+  const r = await fetch(`/api/jams/${code}/exists`).catch(() => null);
+  if (!r?.ok) return drawJoin("missing");
+  $("joinOpen").href = `/jam/${code}`;
+  $("joinOpen").textContent = `Open ${jamName((await r.json()).host)}`;
+  drawJoin("found");
 };
+drawJoin();
 let endAsked = false;
 $("jamEnd").onclick = async () => {
   if (mixState().running) return toast("Stop the mix first, then end the jam.");

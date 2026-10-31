@@ -76,7 +76,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms var(--out), opacity 150ms ease; }
 .row.gone { grid-template-rows: 0fr; opacity: 0; }
-.row > div { overflow: hidden; min-height: 0; }
+.row > div { overflow-x: visible; overflow-y: clip; min-height: 0; }  /* folds vertically; a swipe row may reach the screen edges */
 .item { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-width: 0; }
 .item .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .item .title { font-weight: 500; }
@@ -130,3 +130,35 @@ svg { flex-shrink: 0; }
 .field { min-height: 48px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--s2); color: var(--text); outline: none; }
 .field::placeholder { color: var(--text3); }
 .field:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Row 7 */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@keyframes pulse { 50% { opacity: 0.5; } }
+.skel { animation: pulse 1200ms ease-in-out infinite; }
+.skel .line { height: 12px; border-radius: 9999px; background: var(--s2); }
+.btn.ghost { background: transparent; box-shadow: none; color: var(--text2); }
+.btn.ghost:disabled { opacity: 1; }
+/* A long username is cut short, but "'s jam" always shows. */
+.jam-name { display: flex; min-width: 0; }
+.jam-name > :last-child { flex-shrink: 0; }
+.jam-banner { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 16px; padding: 12px 16px; border-radius: 16px; background: var(--s1); box-shadow: var(--line); color: var(--text); text-align: left; }
+
+/* Swipe a row left to show the red button behind it. */
+.swipe-wrap { position: relative; overflow: hidden; margin: 0 -24px; }
+.swipe-back { position: absolute; inset: 0; display: flex; justify-content: flex-end; background: #C42B32; }
+.swipe-back button { width: 104px; border-radius: 0; background: none; color: #FFFFFF; font-size: 14px; line-height: 20px; font-weight: 600; }
+.swipe-front { position: relative; padding: 0 24px; background: var(--bg); touch-action: pan-y; transition: transform 200ms var(--out); }
+.swipe-front.dragging { transition: none; }
+
+/* The six boxes of a jam code, with the real input lying invisibly on top. */
+.codebox { position: relative; display: block; }
+.codebox input { position: absolute; inset: 0; width: 100%; height: 56px; opacity: 0; border: 0; }
+.cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.cells span { height: 56px; border-radius: 12px; background: var(--s2); display: flex; align-items: center; justify-content: center; font-size: 24px; line-height: 32px; font-weight: 600; }
+.cells span.on { box-shadow: 0 0 0 2px var(--text); }
+.cells.bad span { box-shadow: 0 0 0 2px var(--err); }
+
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; }
+  .swipe-front { transition: none; }
+}

@@ -7,12 +7,13 @@ const { test } = require('node:test');
 function library({ deletionFails = false } = {}) {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, { value: 'song' });
+    if (!elements.has(id)) elements.set(id, { value: 'song', dataset: {}, classList: { toggle() {} } });
     return elements.get(id);
   };
   const world = {
     $: element, window: {}, tracks: [{ id: 'track', youtube_id: 'video' }], incoming: [{ id: 'video' }],
     mixState: () => ({ running: false }), saveIncoming() {}, refresh() {}, toast() {},
+    swipeable() {}, songName: t => ({ title: t.title ?? '', artist: '' }),
     fetch: async (_, options) => options?.method === 'DELETE'
       ? { ok: !deletionFails, status: deletionFails ? 500 : 200, json: async () => ({}) }
       : { ok: true, json: async () => [{ id: 'video', in_library: false }], headers: { get: () => null } },

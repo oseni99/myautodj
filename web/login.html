@@ -24,6 +24,7 @@
   .switch { align-self: center; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: none; color: var(--text2); font-weight: 500; }
   #msg { min-height: 20px; }
   #msg.err { color: var(--err); }
+  .field.missing { box-shadow: 0 0 0 2px var(--err); }
 </style>
 </head>
 <body>
@@ -34,9 +35,9 @@
       <h1 id="heading" style="margin-top: 24px">Welcome back</h1>
       <p id="lead">Sign in to play your mix.</p>
     </div>
-    <form id="form">
-      <label>Username <input class="field" id="name" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
-      <label>Password <input class="field" id="password" type="password" autocomplete="current-password" required></label>
+    <form id="form" novalidate>
+      <label>Username <input class="field" id="name" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <label>Password <input class="field" id="password" type="password" autocomplete="current-password"></label>
       <label id="inviteRow" hidden>Invite word <input class="field" id="invite" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       <button class="btn main" id="go">Sign in</button>
       <p id="msg" class="sub" role="status" aria-live="polite"></p>
@@ -48,10 +49,11 @@
 const $ = id => document.getElementById(id);
 const next = new URLSearchParams(location.search).get("next") ?? "";
 let signingUp = false;
+const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "sub err" : "sub"; };
 function mode(up) {
   signingUp = up;
   $("inviteRow").hidden = !up;
-  $("invite").required = up;
+  for (const f of document.querySelectorAll(".field")) f.classList.remove("missing");
   $("go").textContent = up ? "Create account" : "Sign in";
   $("heading").textContent = up ? "Join mydj" : "Welcome back";
   $("lead").textContent = up ? "You need the invite word from whoever asked you here."
@@ -61,13 +63,19 @@ function mode(up) {
   say("");
 }
 mode(false);
+for (const f of document.querySelectorAll(".field")) f.oninput = () => f.classList.remove("missing");
 $("switch").onclick = () => mode(!signingUp);
-const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "sub err" : "sub"; };
 $("form").onsubmit = async e => {
   e.preventDefault();
   const body = { name: $("name").value, password: $("password").value, invite: $("invite").value, next };
+  // Every empty field gets a red ring, and the message says what to fill in.
+  const fields = signingUp ? ["name", "password", "invite"] : ["name", "password"];
+  const missing = fields.filter(f => !$(f).value.trim());
+  for (const f of fields) $(f).classList.toggle("missing", missing.includes(f));
+  if (missing.length) return say(signingUp ? "Fill in your username, password and invite word." : "Fill in your username and password.", true);
   // Greyed out until the answer comes, so a second tap can't sign up the same name twice.
   $("go").disabled = true; $("switch").hidden = true;
+  $("go").textContent = signingUp ? "Creating account" : "Signing in";
   say(signingUp ? "Creating your account…" : "Signing in…");
   // After 20 idle minutes the app sleeps, and waking it takes up to about 30 seconds.
   const slow = setTimeout(() => say("Waking the app up. The first visit after a while takes up to 30 seconds…"), 3000);
@@ -76,12 +84,14 @@ $("form").onsubmit = async e => {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
     const detail = (await r.json().catch(() => ({}))).detail;
+    $(r.status === 403 ? "invite" : r.status === 409 ? "name" : "password").classList.add("missing");  // the field to fix
     say(typeof detail === "string" ? detail : "Fill in every field.", true);
   } catch {
     say("Couldn't reach mydj. Check your connection and try again.", true);
   } finally {
     clearTimeout(slow);
     $("go").disabled = false; $("switch").hidden = false;
+    $("go").textContent = signingUp ? "Create account" : "Sign in";
   }
 };
 </script>

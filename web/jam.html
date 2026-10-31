@@ -24,7 +24,7 @@
 <main>
   <div class="head">
     <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
-      <h1 id="whose">Jam</h1>
+      <h1 class="jam-name" id="whose">Jam</h1>
       <p class="sub" id="sub">Loading…</p>
     </div>
   </div>
@@ -34,7 +34,8 @@
       <span class="dot" id="nowDot" hidden></span>
       <div class="text" style="display: flex; flex-direction: column; min-width: 0">
         <span class="sub">Playing now</span>
-        <span class="title clip" id="now" style="font-size: 18px; line-height: 28px; font-weight: 600"></span>
+        <span class="title clip" id="now" style="font-size: 18px; line-height: 28px; font-weight: 500"></span>
+        <span class="sub clip" id="nowArtist"></span>
       </div>
     </div>
 
@@ -75,7 +76,8 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
-const jamName = host => `${host[0].toUpperCase()}${host.slice(1)}'s jam`;
+const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
+const jamName = host => `${hostName(host)}'s jam`;
 const code = location.pathname.split("/")[2];
 let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set();
 let toastTimer;
@@ -85,7 +87,7 @@ const isLink = q => /^https?:\/\//i.test(q);
 
 function ended() {
   $("jam").hidden = true; $("ended").hidden = false;
-  $("whose").textContent = state ? jamName(state.host) : "Jam";
+  if (!state) $("whose").textContent = "Jam";
   $("sub").textContent = "Ended";
   clearInterval(timer);
 }
@@ -96,23 +98,30 @@ async function refresh() {
   if (!r.ok) { $("sub").textContent = (await r.json().catch(() => ({}))).detail ?? "Couldn't load the jam."; return; }
   state = await r.json();
   document.title = `${jamName(state.host)} · mydj`;
-  $("whose").textContent = jamName(state.host);
+  draw($("whose"), `<span class="clip">${esc(hostName(state.host))}</span><span>'s jam</span>`);  // a long name is cut short, "'s jam" stays
   $("jam").hidden = false;
   const mine = state.songs.length + state.downloading.length;
   $("sub").textContent = mine ? `You've added ${mine} ${mine === 1 ? "song" : "songs"}` : "You're in. Add some songs.";
-  $("now").textContent = state.now ? songName({ title: state.now }).title : `Nothing yet. ${state.host[0].toUpperCase()}${state.host.slice(1)} starts the mix.`;
+  const now = state.now && songName({ title: state.now });
+  $("now").textContent = now ? now.title : `Nothing yet. ${hostName(state.host)} starts the mix.`;
+  $("nowArtist").textContent = now?.artist ?? "";
+  $("nowArtist").hidden = !now?.artist;
   $("nowDot").hidden = !state.now;
   drawMine(); drawLibrary(); drawYt();
 }
 
 const STATUS = { ready: "Ready. It's in the jam.", error: "Couldn't prepare this song." };
 function drawMine() {
-  const downloading = state.downloading.map(d => `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(d).title)}</span>
-    ${d.status === "error" ? '<span class="sub err">Couldn\'t download it. Try another version.</span>'
-      : `<span class="progress"><span class="bar"><div style="transform: scaleX(${d.status === "downloading" ? d.progress : 0})"></div></span><span class="num">${d.status === "downloading" ? `Downloading ${Math.round(d.progress * 100)}%` : "Finding the audio"}</span></span>`}</div></li>`);
+  const downloading = state.downloading.map(d => {
+    const failed = d.status === "error", title = songName(d).title;
+    return `<li class="item enter"><div class="text"><span class="title clip">${esc(title)}</span>
+      ${failed ? `<span class="sub err">${plainError(d.error)}</span>`
+        : `<span class="progress"><span class="bar"><div style="transform: scaleX(${d.status === "downloading" ? d.progress : 0})"></div></span><span class="num">${d.status === "downloading" ? `Downloading ${Math.round(d.progress * 100)}%` : "Finding the audio"}</span></span>`}</div>
+      ${failed ? `<button class="btn small" data-again="${esc(title)}">Find another</button>` : ""}</li>`;
+  });
   const songs = state.songs.map(s => `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(s).title)}</span>
     <span class="sub ${s.status === "error" ? "err" : ""}">${STATUS[s.status] ?? "Getting it ready"}</span></div></li>`);
-  draw($("mine"), [...downloading, ...songs].join("") || '<li class="hint">None yet.</li>');
+  draw($("mine"), [...downloading, ...songs].join("") || '<li class="hint">None yet. Add one from your library below, or search for it above.</li>');
 }
 
 function drawLibrary() {
@@ -123,7 +132,7 @@ function drawLibrary() {
     const n = songName(t);
     return `<li class="item"><div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div>
       ${added.has(t.id) ? '<button class="btn small" disabled>In the jam</button>' : `<button class="btn small" data-lib="${t.id}">Add</button>`}</li>`;
-  }).join("") || `<li class="hint">${library.length ? "None of your songs match." : "Songs in your mydj library show up here."}</li>`);
+  }).join("") || `<li class="hint">${library.length ? "None of your songs match. Search YouTube above instead." : "Songs in your mydj library show up here."}</li>`);
   $("findBox").hidden = !query() || yt.busy || (yt.q === query() && yt.results.length > 0);
   $("findYt").textContent = isLink(query()) ? "Get these songs" : `Find "${query().length > 24 ? query().slice(0, 24) + "…" : query()}" on YouTube`;
 }
@@ -132,12 +141,15 @@ function drawYt() {
   const show = yt.q && yt.q === query() && (yt.busy || yt.results.length || yt.note);
   $("ytBox").hidden = !show;
   if (!show) return;
-  $("ytTitle").textContent = yt.busy ? (isLink(yt.q) ? "Reading the playlist…" : "Searching YouTube…") : "On YouTube";
+  $("ytTitle").textContent = yt.busy && isLink(yt.q) ? "Reading the playlist…" : "On YouTube";
   const addable = yt.results.filter(r => !r.in_library && !asked.has(r.id));
   draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
     + (isLink(yt.q) && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
+  if (yt.busy) return draw($("ytList"), [0, 80, 160].map(ms => `<li class="item skel" aria-hidden="true" style="animation-delay: ${ms}ms">
+    <div class="text" style="gap: 8px"><div class="line" style="width: 70%"></div><div class="line" style="width: 40%; background: var(--s1)"></div></div>
+    <div class="line" style="width: 56px; height: 40px; border-radius: 8px"></div></li>`).join(""));
   draw($("ytList"), yt.results.map(r => `<li class="item"><div class="text"><span class="title clip">${esc(r.title)}</span>
-    <span class="sub clip">${esc(r.channel ?? "")}${r.duration ? ` · ${fmt(r.duration)}` : ""}</span></div>
+    <span class="sub clip">${esc(r.channel ?? "")}${r.duration ? `, ${fmt(r.duration)}` : ""}</span></div>
     ${r.in_library || asked.has(r.id) ? '<button class="btn small" disabled>Added</button>' : `<button class="btn small" data-yt="${r.id}">Add</button>`}</li>`).join(""));
 }
 
@@ -164,11 +176,17 @@ async function addFromYouTube(items) {
     const res = await post("/api/youtube/download", { id: r.id, title: r.title, jam: code });
     if (res.status === 404) return ended();
   }
-  toast(items.length > 1 ? `Adding ${items.length} songs to the jam` : "Adding it to the jam");
+  toast(items.length > 1 ? `Adding ${items.length} songs to ${jamName(state.host)}` : `Added to ${jamName(state.host)}`);
   refresh();
 }
 
 $("q").oninput = () => { drawLibrary(); drawYt(); };
+$("mine").onclick = e => {
+  const b = e.target.closest("button[data-again]");
+  if (b) { $("q").value = b.dataset.again; findOnYouTube(); }
+};
+const plainError = e => /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "Couldn't download it. The video is no longer on YouTube."
+  : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try another version.";
 $("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); };
 $("findYt").onclick = findOnYouTube;
 $("ytList").onclick = e => { const b = e.target.closest("button[data-yt]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.yt)]); };
@@ -179,7 +197,7 @@ $("library").onclick = async e => {
   b.disabled = true;
   const r = await post(`/api/jams/${code}/songs`, { id: b.dataset.lib });
   if (r.status === 404 && (await r.json().catch(() => ({}))).detail === "This jam has ended.") return ended();
-  toast("Added to the jam");
+  toast(`Added to ${jamName(state.host)}`);
   refresh();
 };
 
