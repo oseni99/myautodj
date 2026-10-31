@@ -664,6 +664,28 @@
     startMix(0, undefined, true);
   }
   $("mixPlay").onclick = play;
+  // Pick up a set after a reload (index.html saves where it was): the saved order, from song `id` at `pos`.
+  // The songs before it stay in the plan as played, so they don't come round again. A song that's gone, or
+  // a spot already inside its mix, carries on from the start of the next song still here.
+  window.mixResume = (ids, id, pos) => {
+    ctx.resume();
+    stopMix();
+    showSetlist();
+    const here = new Map(setlist.order.filter(ready).map(t => [t.id, t])), order = ids.map(i => here.get(i)).filter(Boolean);
+    let idx = order.findIndex(t => t.id === id);
+    if (idx < 0) { pos = undefined; idx = order.findIndex(t => ids.indexOf(t.id) > ids.indexOf(id)); }
+    if (idx < 0) return false;
+    const played = order.slice(0, idx).map(t => ({ t, entry: 0, rin: 1, rout: 1, curve: [[0, 1]] }));
+    cache.clear();
+    plan = [...played, ...makePlan(order.slice(idx))];  // it comes in at its own speed, as a set's first song does
+    const s = plan[idx];
+    if (pos != null && !isLast(idx) && pos > (s.style === "blend" ? s.rideStart : s.exit) - 10) {
+      if (!plan[idx + 1]) return false;
+      idx++; pos = undefined;
+    }
+    startMix(idx, pos, true);
+    return true;
+  };
   // Pause freezes the whole mix where it is, mid-song or mid-transition. It stops
   // the audio clock, which stops every scheduled fade, swap and beat with it.
   function setPaused(on) {

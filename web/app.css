@@ -162,3 +162,9 @@ svg { flex-shrink: 0; }
   .skel { animation: none; }
   .swipe-front { transition: none; }
 }
+
+/* After a reload: one tap anywhere picks the set up again. */
+#resumeHint { position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 10; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; border-radius: 16px; background: var(--s2); box-shadow: var(--line), 0 12px 32px rgba(0, 0, 0, 0.5); font-size: 14px; line-height: 20px; font-weight: 500;
+  transition: transform 300ms var(--out), opacity 300ms var(--out); }
+@starting-style { #resumeHint { opacity: 0; transform: translateY(16px) scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { #resumeHint { transition: opacity 200ms ease; } @starting-style { #resumeHint { transform: none; } } }

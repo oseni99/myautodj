@@ -150,6 +150,7 @@
   </section>
 </main>
 
+<div id="resumeHint" role="status" hidden><span class="dot"></span><span id="resumeText"></span></div>
 <div id="toast" class="out" role="status" aria-live="polite"><span id="toastText"></span><button class="btn small" id="toastAct" hidden></button></div>
 
 <nav class="tabs" aria-label="Main">
@@ -688,6 +689,45 @@ $("jamShare").onclick = async () => {
   } catch {}
 };
 
+// ---------- resume after a reload ----------
+// A reload throws the mixer away with the page. While playing, where the set is gets saved every 2 s
+// (under your name, on this phone); after a reload the first tap anywhere carries on from there. A browser
+// won't start sound before a tap on the new page, so that tap can't be skipped (a laptop may allow it).
+const RESUME = storeKey("resume"), RESUME_FOR = 3 * 3600 * 1000;
+let wasRunning = false, resumeOffer = null, offered = false;
+setInterval(() => {  // not gated on a hidden tab, so a locked phone keeps saving while it can
+  const st = mixState();
+  if (st.running && st.current) {
+    wasRunning = true;
+    const saved = { ids: mixDebug().plan.map(p => p.t.id), id: st.current.t.id, pos: st.posAt(st.current, ctx.currentTime), paused: st.paused, at: Date.now() };
+    try { localStorage.setItem(RESUME, JSON.stringify(saved)); } catch {}
+  } else if (wasRunning) {  // Stop pressed, or the set finished: nothing to pick up
+    wasRunning = false;
+    try { localStorage.removeItem(RESUME); } catch {}
+  }
+}, 2000);
+function offerResume() {
+  if (offered) return;
+  offered = true;
+  let r = null;
+  try { r = JSON.parse(localStorage.getItem(RESUME) || "null"); } catch {}
+  if (!r || r.paused || Date.now() - r.at > RESUME_FOR) return;
+  const t = (window.jamSongs ?? tracks).find(x => x.id === r.id);
+  resumeOffer = r;
+  $("resumeText").textContent = `Tap anywhere to keep playing ${t ? songName(t).title : "your set"}.`;
+  $("resumeHint").hidden = false;
+  ctx.resume().then(() => ctx.state === "running" && resumeOffer && resumeNow()).catch(() => {});  // allowed without a tap here
+}
+function resumeNow() {
+  const r = resumeOffer;
+  resumeOffer = null;
+  $("resumeHint").hidden = true;
+  if (!mixResume(r.ids, r.id, r.pos)) toast("Couldn't pick up where you left off: those songs aren't here any more.");
+  showTab("vMix");
+}
+// The first tap resumes and does nothing else, so it can't also press whatever it landed on.
+document.addEventListener("click", e => { if (resumeOffer) { e.preventDefault(); e.stopPropagation(); resumeNow(); } }, true);
+
 // ---------- refresh ----------
 async function refresh() {
   if (!await loadTracks()) return;
@@ -703,6 +743,7 @@ async function refresh() {
   drawLibrary();
   showSetlist();
   drawSet(); drawJam(); drawShapes(); tick();
+  offerResume();  // once the songs are in, so the set can be found
 }
 refresh();
 </script>

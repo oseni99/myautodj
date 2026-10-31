@@ -48,7 +48,7 @@ for (const jam of ['', 'shared']) {
     const l = library(), urls = [];
     Object.assign(l.world, {
       API: '', loadTracks: async () => true, incoming: [],
-      showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {},
+      showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {}, offerResume() {},
       fetch: async url => {
         urls.push(url);
         return { json: async () => [{ id: 'video', status: 'done', jam }] };
@@ -68,7 +68,7 @@ test('switching into a jam keeps library progress separate and polls both destin
   const l = library(), urls = [];
   Object.assign(l.world, {
     API: '', loadTracks: async () => true, incoming: [],
-    showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {},
+    showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {}, offerResume() {},
     post: async (_, body) => ({ json: async () => ({ ...body, status: 'queued' }) }),
     fetch: async url => {
       urls.push(url);

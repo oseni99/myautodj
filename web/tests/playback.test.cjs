@@ -237,3 +237,31 @@ test('a stopped song failing to load its parts cannot cancel the restarted set c
   p.tick(50);
   assert.equal(p.world.mixState().running, false);
 });
+
+test('after a reload the set carries on from the saved song and spot, without replaying earlier songs', async () => {
+  const p = player([song('a'), song('b'), song('c')]);
+  p.world.showSetlist();
+  assert.equal(p.world.mixResume(['a', 'b', 'c'], 'b', 30), true);
+  for (let k = 0; k < 3; k++) await settle();
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'b');
+  assert(Math.abs(st.posAt(st.current, p.ctx.currentTime) - 30) < 1, 'at the saved spot');
+  assert.equal(st.next?.B.t.id, 'c', 'the next mix is lined up');
+  p.world.showSetlist();
+  await settle();
+  assert.deepEqual(Array.from(p.world.mixDebug().plan, s => s.t.id), ['a', 'b', 'c'], 'a, already played, does not come round again');
+});
+
+test('a resumed song that is gone carries on from the next one', async () => {
+  const p = player([song('a'), song('c')]);
+  assert.equal(p.world.mixResume(['a', 'b', 'c'], 'b', 30), true);
+  for (let k = 0; k < 3; k++) await settle();
+  assert.equal(p.world.mixState().current.t.id, 'c');
+});
+
+test('a spot saved inside a mix picks up at the start of the next song', async () => {
+  const p = player([song('a'), song('b')]);
+  p.world.mixResume(['a', 'b'], 'a', 115);  // a's 120 s are nearly over: its mix into b had begun
+  for (let k = 0; k < 3; k++) await settle();
+  assert.equal(p.world.mixState().current.t.id, 'b');
+});
