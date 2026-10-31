@@ -177,3 +177,13 @@ def test_guests_see_everyone_s_songs(server, jam):
     a.post(f"/api/jams/{code}/songs", json={"id": tid})
     songs = b.get(f"/api/jams/{code}").json()["songs"]
     assert [(s["by"], s["mine"]) for s in songs] == [("ann", False)], "bob sees ann's song, marked as hers"
+
+
+def test_undo_puts_a_song_back_where_it_was(server, jam):
+    a, b, code = jam
+    first, second = (ready(server, body, user="ann") for body in (b"first song", b"second song"))
+    for tid in (first, second):
+        a.post(f"/api/jams/{code}/songs", json={"id": tid})
+    a.delete(f"/api/jams/{code}/songs/{first}")
+    a.post(f"/api/jams/{code}/songs/{first}/back")
+    assert [s["id"] for s in b.get(f"/api/jams/{code}").json()["songs"]] == [first, second], "not moved to the newest spot"

@@ -691,7 +691,7 @@ def put_back_in_jam(code: str, tid: str, request: Request):
         if not back:
             raise HTTPException(404)
         jam["removed"] = [s for s in jam["removed"] if s["id"] != tid]
-        jam["songs"] += back
+        jam["songs"] = sorted(jam["songs"] + back, key=lambda s: s["added"])  # back where it was, by when it was added
         _save_jams()
     return {"back": tid}
 
