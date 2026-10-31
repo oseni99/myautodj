@@ -201,3 +201,18 @@ test('Play starts a ready song from its original file, then its parts take over'
   assert.equal(st.current.clip.bufs.bass.duration, 120, 'the parts swapped in');
   assert.equal(st.next?.B.t.id, 'b', 'and the next song is lined up');
 });
+
+test('if a song\'s parts fail to download after Play, it plays out and the next song starts', async () => {
+  const p = player([song('a'), song('b')]);
+  const realFetch = p.world.fetch;
+  p.world.fetch = async (url, opts) => (url.startsWith('/data/a/') && url.endsWith('.flac') ? Promise.reject(new Error('network')) : realFetch(url, opts));
+  p.element('mixPlay').onclick();
+  await settle();
+  const st = p.world.mixState();
+  assert.equal(st.running, true, 'the music already playing carries on');
+  assert.equal(st.current.t.id, 'a');
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + 0.01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current?.t.id, 'b');
+});

@@ -423,7 +423,12 @@
     $("mixSkip").disabled = $("mixStop").disabled = $("mixPause").disabled = false;
     if (isLast(idx)) endOfSet(current);
     // Transitions are timed from the deck's map, so the next one waits for the render.
-    if (fast || early) try { await swapClip(d, s); } catch (e) { return failed(e); }
+    if (fast || early) try { await swapClip(d, s); } catch (e) {
+      if (!fast) return failed(e);
+      // The song is already playing from its original: let it play out, and the next one starts after it.
+      cache.delete(clipKey(s));
+      return endOfSet(d);
+    }
     if (running && current === d) { scheduleNext(); showSetlist(); }
   }
 
