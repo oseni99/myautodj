@@ -142,3 +142,13 @@ def test_a_song_already_in_the_jam_is_not_added_again(server, jam):
     assert b.post(f"/api/jams/{code}/songs", json={"id": tid}).json()["already"] is True, "bob is told it's in"
     assert [s["by"] for s in server._jams[code]["songs"]] == ["ann"], "listed once, by its first adder"
     assert b.get(f"/api/jams/{code}").json()["in_jam"] == [tid], "bob's page sees it's in, so it shows In the jam"
+
+
+def test_the_host_deletes_a_library_song_the_jam_still_plays(server, jam, deleted):
+    a, b, code = jam
+    tid = ready(server, b"host's song", user="ann")
+    a.post(f"/api/jams/{code}/songs", json={"id": tid})
+    assert a.delete(f"/api/tracks/{tid}").status_code == 200
+    assert tid not in ids(a), "gone from ann's library"
+    assert [t["id"] for t in a.get("/api/jams/mine").json()["tracks"]] == [tid], "still in the jam, still playable"
+    assert deleted == [], "its files stay while the jam has it"

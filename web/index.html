@@ -488,7 +488,7 @@ function drawLibrary() {
   const inSet = tracks.filter(t => plannable(t) && !excluded.has(t.id)).length;
   $("libCount").textContent = jam ? `${tracks.filter(t => window.jamBy.has(t.id)).length} of yours in the jam` : `${inSet} in tonight's set`;
   $("qClear").hidden = !q;
-  $("libEdit").hidden = jam || !tracks.length;
+  $("libEdit").hidden = !tracks.length;
   $("hostBanner").hidden = !jam;
   if (jam) $("hostBannerName").textContent = hostName(window.jam.host);
   $("libHint").hidden = jam;
@@ -540,8 +540,9 @@ function drawLibrary() {
       ${jam ? "" : `<input type="checkbox" data-tick="${t.id}" ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
       <div class="text"><span class="title clip">${esc(n.title)}</span>${status}</div>
       ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}</label>`;
-    // Your own library: swipe a song left (or press Edit) for its Delete button. Not during a jam.
-    return `<li>${jam ? row : swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
+    // Swipe a song left (or press Edit) for its Delete button, during a jam too: deleting takes it
+    // off your list only, and the server keeps it while a jam has it.
+    return `<li>${swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
   }).join(""));
 
   const none = q && !link && !mine.length;
