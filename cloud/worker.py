@@ -34,7 +34,38 @@ CPU = dict(cpu=4, memory=4096, timeout=600)
 WARM = dict(scaledown_window=180)
 
 
-@app.function(gpu="T4", **CPU)
+def _load(what: str) -> None:
+    """Load the code and models a machine needs while it starts up: Modal sends it no job until this
+    is done, so a woken machine is fully ready. Measured on Modal on 2026-10-31: 32 s for the GPU
+    machine, 28 s of it librosa compiling, which Jowo's split and finish had paid inside its 51 s.
+    MYDJ_LOAD names what each function needs; analyse skips "onsets", it doesn't use them."""
+    import numpy as np
+    noise = (np.random.default_rng(0).standard_normal(44100) * 0.1).astype(np.float32)
+    if "beats" in what:
+        import analysis
+        analysis._beat_tracker()
+    if "stems" in what:
+        import stages
+        import torch
+        stages._get_model()
+        if torch.cuda.is_available():
+            torch.zeros(1, device="cuda")  # starts CUDA
+    if "onsets" in what:  # librosa compiles these on their first run
+        import librosa
+        librosa.onset.onset_strength(y=noise, sr=44100, hop_length=64)
+        librosa.onset.onset_detect(y=noise, sr=44100, units="samples", hop_length=256, backtrack=True)
+    if "stretch" in what:
+        import stretch  # noqa: F401
+
+
+if not modal.is_local():
+    import os
+    _t0 = time.time()
+    _load(os.environ.get("MYDJ_LOAD", ""))
+    print(f"loaded {os.environ.get('MYDJ_LOAD')} in {time.time() - _t0:.1f}s")
+
+
+@app.function(gpu="T4", **CPU, env={"MYDJ_LOAD": "stems"})
 def split(tid: str, file: str) -> dict:
     """Stems for one song. Another GPU: split.with_options(gpu="L4"). An L4 splits twice as fast
     for about the same cost per song, but often wasn't available (cloud/bench-results.json)."""
@@ -46,7 +77,7 @@ def split(tid: str, file: str) -> dict:
     return result
 
 
-@app.function(**CPU, **WARM)
+@app.function(**CPU, **WARM, env={"MYDJ_LOAD": "beats"})
 def analyse(tid: str, file: str, genre_lookup: list | None = None) -> dict:
     """The quick analysis that plans the song into a set."""
     if not tid:
@@ -60,14 +91,14 @@ def analyse(tid: str, file: str, genre_lookup: list | None = None) -> dict:
     return {"analysis": result, "analysis_time": round(time.time() - t0, 1)}
 
 
-@app.function(**CPU)
+@app.function(**CPU, env={"MYDJ_LOAD": "onsets"})
 def finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None) -> dict:
     """The full analysis, from the quick one and the stems."""
     import stages
     return {"analysis": stages.finish(tid, file, analysis, genre_lookup)}
 
 
-@app.function(gpu="T4", **CPU, **WARM)
+@app.function(gpu="T4", **CPU, **WARM, env={"MYDJ_LOAD": "stems onsets"})
 def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | None = None) -> dict:
     """split, then finish, on one machine: it already holds the original and the fresh stems, so a
     second machine's start-up and a second download of the stems (~70 MB) are skipped. Measured
@@ -82,7 +113,7 @@ def split_and_finish(tid: str, file: str, analysis: dict, genre_lookup: list | N
     return result
 
 
-@app.function(**CPU, scaledown_window=300)  # a set asks for a render every song or two
+@app.function(**CPU, scaledown_window=300, env={"MYDJ_LOAD": "stretch"})  # a set asks for a render every song or two
 def render(tid: str, start: float, end: float, curve: list) -> dict:
     """Key-locked stems along a tempo curve, as stretch.render returns them."""
     if not tid:
