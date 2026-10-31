@@ -40,14 +40,20 @@ test('a successful null jam response clears the previous jam', async () => {
   assert.equal(p.world.window.jamBy.size, 0);
 });
 
-for (const status of [401, 403]) {
-  test(`jam refresh sends authentication failure ${status} to sign-in`, async () => {
-    const p = jamLoader(async () => ({ ok: false, status }));
-    await p.world.loadJam();
-    assert.deepEqual(p.redirects, ['/login']);
-    assert.equal(p.world.window.jamCode, 'shared');
-  });
-}
+test('jam refresh sends a signed-out page to sign-in', async () => {
+  const p = jamLoader(async () => ({ ok: false, status: 401 }));
+  await p.world.loadJam();
+  assert.deepEqual(p.redirects, ['/login']);
+  assert.equal(p.world.window.jamCode, 'shared');
+});
+
+test('with sign-in off (403), there is no jam and no trip to a sign-in page that cannot sign you in', async () => {
+  const p = jamLoader(async () => ({ ok: false, status: 403 }));
+  await p.world.loadJam();
+  assert.deepEqual(p.redirects, []);
+  assert.equal(p.world.window.jam, null);
+  assert.equal(p.world.window.jamCode, undefined);
+});
 
 for (const outcome of ['http', 'network', 'accepted']) {
   test(`End jam handles ${outcome} without false confirmation`, async () => {

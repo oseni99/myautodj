@@ -67,9 +67,10 @@ async function loadJam() {
   let jam;
   try {
     const r = await fetch(API + "/api/jams/mine");
-    if (r.status === 401 || r.status === 403) { location.replace("/login"); return; }
-    if (!r.ok) return;
-    jam = await r.json();
+    if (r.status === 401) { location.replace("/login"); return; }  // signed out
+    if (r.status === 403) jam = null;  // sign-in off (a local copy): jams need sign-in, so there's none
+    else if (!r.ok) return;
+    else jam = await r.json();
   } catch { return; }
   window.jam = jam;
   window.jamCode = jam?.code;
