@@ -167,3 +167,22 @@ test('a song that is never ready by its end moves the set on to what is', async 
   await settle();
   assert.equal(p.world.mixState().current?.t.id, 'b');
 });
+
+test('if a warm song\'s parts fail to load, it plays out and the next song starts', async () => {
+  const p = player([preparing('a')]);
+  p.world.plannable = t => !!t.analysis;
+  p.element('mixPlay').onclick();
+  await settle();
+  const realFetch = p.world.fetch;
+  p.world.fetch = async (url, opts) => (url.startsWith('/data/a/') ? Promise.reject(new Error('network')) : realFetch(url, opts));
+  p.world.jamSongs = [song('a'), song('b')];  // a is ready now, but its parts won't download
+  p.world.showSetlist();
+  await settle();
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'a');
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + 0.01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().running, true, 'not stuck in silence');
+  assert.equal(p.world.mixState().current?.t.id, 'b');
+});

@@ -541,7 +541,7 @@
       swapClip(cur, plan[currentIdx]).then(() => {
         if (!running || current !== cur) return;
         isLast(currentIdx) ? endOfSet(cur) : scheduleNext();  // a warm song that got ready with nothing after it
-      });
+      }).catch(() => running && current === cur && endOfSet(cur));  // its parts didn't load: it plays out, then the next song starts
       return;
     }
     if (!B) return;
