@@ -446,6 +446,7 @@ $("setList").onclick = e => {
 
 // ---------- library ----------
 let libEditing = false, confirmDelete = null, yt = { q: "", results: [], note: "", link: false, busy: false }, dl = {};
+const dlKey = (id, jam = window.jamCode ?? "") => `${jam}:${id}`;
 $("libEdit").onclick = () => { libEditing = !libEditing; confirmDelete = null; $("libEdit").textContent = libEditing ? "Done" : "Edit"; drawLibrary(); };
 const query = () => $("q").value.trim();
 const isLink = q => /^https?:\/\//i.test(q);
@@ -455,15 +456,17 @@ $("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); 
 $("libYt").onclick = () => findOnYouTube();
 
 async function findOnYouTube() {
-  const q = query();
+  const q = query(), jam = window.jamCode ?? "";
   if (!q) return;
-  yt = { q, results: [], note: "", link: isLink(q), busy: true };
+  yt = { q, jam, results: [], note: "", link: isLink(q), busy: true };
   drawLibrary();
   try {
-    const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${window.jamCode ? `&jam=${window.jamCode}` : ""}`);
+    const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
     if (!r.ok) { yt.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
-    yt.results = await r.json();
-    for (const result of yt.results) if (!result.in_library && dl[result.id]?.status === "done") delete dl[result.id];
+    const results = await r.json();
+    if (jam !== (window.jamCode ?? "")) return;
+    yt.results = results;
+    for (const result of yt.results) if (!result.in_library && dl[dlKey(result.id)]?.status === "done") delete dl[dlKey(result.id)];
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
     if (n) yt.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
     if (!yt.results.length) yt.note ||= "Nothing found on YouTube. Try other words.";
@@ -471,10 +474,10 @@ async function findOnYouTube() {
   finally { yt.busy = false; drawLibrary(); }
 }
 
-async function addFromYouTube(items) {
+async function addFromYouTube(items, jam = window.jamCode ?? "") {
   // Songs you add join tonight's set by themselves once they're ready (during a jam, they go to the jam).
-  if (!window.jamCode) addIncoming(items.map(r => ({ id: r.id, title: r.title })));
-  for (const r of items) dl[r.id] = await (await post("/api/youtube/download", { id: r.id, title: r.title, jam: window.jamCode ?? "" })).json();
+  if (!jam) addIncoming(items.map(r => ({ id: r.id, title: r.title })));
+  for (const r of items) dl[dlKey(r.id, jam)] = await (await post("/api/youtube/download", { id: r.id, title: r.title, jam })).json();
   drawLibrary();
 }
 
@@ -486,7 +489,7 @@ const plainError = e => /not available|unavailable|removed|private|not exist/i.t
   : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try again, or find another version.";
 
 function ytButton(r) {
-  const s = dl[r.id];
+  const s = dl[dlKey(r.id)];
   if (r.in_library || s?.status === "done") return `<button class="btn small" disabled>${window.jamCode ? "In the jam" : "Added"}</button>`;
   if (s && s.status !== "error") return `<button class="btn small num" disabled>${s.status === "downloading" ? Math.round(s.progress * 100) + "%" : "Adding"}</button>`;
   return `<button class="btn small" data-add="${r.id}">${s?.status === "error" ? "Retry" : "Add"}</button>`;
@@ -502,18 +505,18 @@ function drawLibrary() {
   $("libHint").textContent = jam ? "You're hosting a jam: songs you add go to the jam." : tracks.length ? "Tick a song to put it in tonight's set." : "";
 
   // YouTube results
-  const showYt = yt.q && yt.q === q && (yt.busy || yt.results.length || yt.note);
+  const showYt = yt.q && yt.q === q && yt.jam === (window.jamCode ?? "") && (yt.busy || yt.results.length || yt.note);
   $("ytBox").hidden = !showYt;
   if (showYt) {
     $("ytTitle").textContent = yt.busy ? (yt.link ? "Reading the playlist…" : "Searching YouTube…") : yt.link && yt.results.length > 1 ? "From the playlist" : "On YouTube";
-    const addable = yt.results.filter(r => !r.in_library && (!dl[r.id] || dl[r.id].status === "error"));
+    const addable = yt.results.filter(r => !r.in_library && (!dl[dlKey(r.id)] || dl[dlKey(r.id)].status === "error"));
     draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
       + (yt.link && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
     draw($("ytList"), yt.results.map(r => {
       const official = r.labels?.some(l => l.startsWith("official audio"));
       return `<li class="item enter"><div class="text"><span class="title clip">${esc(r.title)}</span>
         <span class="sub clip">${esc(r.channel ?? "")}${r.duration ? ` · ${fmt(r.duration)}` : ""}${official ? " · official audio" : ""}</span>
-        ${dl[r.id]?.status === "error" ? `<span class="sub err">${plainError(dl[r.id].error)}</span>` : ""}</div>${ytButton(r)}</li>`;
+        ${dl[dlKey(r.id)]?.status === "error" ? `<span class="sub err">${plainError(dl[dlKey(r.id)].error)}</span>` : ""}</div>${ytButton(r)}</li>`;
     }).join(""));
   }
 
@@ -521,7 +524,7 @@ function drawLibrary() {
   const waiting = incoming.filter(i => !tracks.some(t => t.youtube_id === i.id));
   $("onWayBox").hidden = !waiting.length;
   draw($("onWay"), waiting.map(i => {
-    const s = dl[i.id], failed = s?.status === "error";
+    const s = dl[dlKey(i.id, "")], failed = s?.status === "error";
     return `<li class="item enter"><div class="text"><span class="title clip">${esc(songName(i).title)}</span>
       ${failed ? `<span class="sub err">${plainError(s.error)}</span>` : `<span class="progress"><span class="bar"><div style="transform: scaleX(${s?.status === "downloading" ? s.progress : 0})"></div></span><span class="num">${downloadText(s)}</span></span>`}</div>
       ${failed ? `<button class="btn small" data-retry="${i.id}">Retry</button><button class="btn small" data-forget="${i.id}">Remove</button>` : ""}</li>`;
@@ -571,19 +574,19 @@ $("songs").onclick = async e => {
   if (!r.ok && r.status !== 404) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
   const youtubeId = tracks.find(t => t.id === id)?.youtube_id;
   if (youtubeId) {
-    delete dl[youtubeId];
-    for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
+    delete dl[dlKey(youtubeId, "")];
+    if (!window.jamCode) for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
     incoming = incoming.filter(i => i.id !== youtubeId);
     saveIncoming();
   }
   confirmDelete = null;
   refresh();
 };
-$("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && (!dl[r.id] || dl[r.id].status === "error"))); };
+$("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && (!dl[dlKey(r.id)] || dl[dlKey(r.id)].status === "error"))); };
 $("ytList").onclick = e => { const b = e.target.closest("button[data-add]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.add)]); };
 $("onWay").onclick = e => {
   const retry = e.target.closest("button[data-retry]"), forget = e.target.closest("button[data-forget]");
-  if (retry) addFromYouTube([incoming.find(i => i.id === retry.dataset.retry)]);
+  if (retry) addFromYouTube([incoming.find(i => i.id === retry.dataset.retry)], "");
   if (forget) { incoming = incoming.filter(i => i.id !== forget.dataset.forget); saveIncoming(); drawLibrary(); }
 };
 
@@ -633,13 +636,14 @@ $("jamShare").onclick = async () => {
 // ---------- refresh ----------
 async function refresh() {
   if (!await loadTracks()) return;
-  const loading = Object.values(dl).some(s => !["done", "error"].includes(s.status));
-  if (loading || incoming.length) {
-    const list = await (await fetch(API + `/api/youtube/downloads?jam=${encodeURIComponent(window.jamCode ?? "")}`)).json();
-    for (const s of list) dl[s.id] = s;
+  const destinations = new Set(Object.values(dl).filter(s => !["done", "error"].includes(s.status)).map(s => s.jam ?? ""));
+  if (incoming.length) destinations.add("");
+  for (const jam of destinations) {
+    const list = await (await fetch(API + `/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json();
+    for (const s of list) dl[dlKey(s.id, jam)] = s;
     // The app forgets downloads when it restarts; ask again for any that vanished.
-    for (const i of incoming) if (!dl[i.id] && !tracks.some(t => t.youtube_id === i.id) && !list.some(s => s.id === i.id))
-      dl[i.id] = await (await post("/api/youtube/download", i)).json();
+    if (!jam) for (const i of incoming) if (!dl[dlKey(i.id, "")] && !tracks.some(t => t.youtube_id === i.id) && !list.some(s => s.id === i.id))
+      dl[dlKey(i.id, "")] = await (await post("/api/youtube/download", i)).json();
   }
   drawLibrary();
   showSetlist();

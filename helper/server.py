@@ -484,8 +484,11 @@ def youtube_download(req: DownloadRequest, request: Request):
 
 @app.get("/api/youtube/downloads")
 def youtube_downloads(request: Request, jam: str = ""):
+    members = ({s["id"] for s in _jams.get(jam, {}).get("songs", [])} if jam
+               else {p.parent.name for p in _mine(request.state.user)})
     return [s for (user, _, destination), s in list(downloads.items())
-            if user == request.state.user and destination == jam]
+            if user == request.state.user and destination == jam
+            and (s["status"] != "done" or s.get("track_id") in members)]
 
 
 # ---------- jams ----------

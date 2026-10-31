@@ -2,17 +2,21 @@
 // While the page sets window.jamCode, songs go to that jam instead of your library.
 (() => {
   const $ = id => document.getElementById(id);
-  let results = [], state = {}, fromLink = false, note = "";
+  let results = [], state = {}, fromLink = false, note = "", resultsJam = "";
+  const key = (id, jam = window.jamCode ?? "") => `${jam}:${id}`;
 
   $("ytForm").onsubmit = async e => {
     e.preventDefault();
-    const q = $("ytQ").value.trim();
+    const q = $("ytQ").value.trim(), jam = window.jamCode ?? "";
     if (!q) return;
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${window.jamCode ? `&jam=${window.jamCode}` : ""}`);
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
       if (!res.ok) { $("ytResults").innerHTML = `<p class=err>${esc((await res.json()).detail ?? "Search failed.")}</p>`; return; }
-      results = await res.json();
+      const found = await res.json();
+      if (jam !== (window.jamCode ?? "")) return;
+      results = found; resultsJam = jam;
+      for (const r of results) if (!r.in_library && state[key(r.id, jam)]?.status === "done") delete state[key(r.id, jam)];
       const n = JSON.parse(res.headers.get("X-Import-Note") || "null");
       note = n ? `${n.source} playlist '${n.playlist}': ${n.matched} of ${n.found} songs matched on YouTube; ${n.skipped} skipped.`
         + (n.capped ? ` ${n.source} shows at most ${n.found} songs, so a longer playlist was cut short.` : "") : "";
@@ -24,7 +28,7 @@
   };
 
   function button(r) {
-    const s = state[r.id];
+    const s = state[key(r.id)];
     if (r.in_library || s?.status === "done") return `<button disabled>${window.jamCode ? "In the jam" : "In library"}</button>`;
     if (s?.status === "queued") return `<button disabled>Queued</button>`;
     if (s?.status === "finding") return `<button disabled>Finding audio…</button>`;
@@ -34,14 +38,15 @@
   }
 
   function render() {
+    if (resultsJam !== (window.jamCode ?? "")) { $("ytResults").innerHTML = ""; return; }
     const head = note ? `<p class=muted>${esc(note)}</p>` : "";
     if (!results.length) { $("ytResults").innerHTML = head + "<p class=muted>No results.</p>"; return; }
-    const addable = results.filter(r => !r.in_library && (!state[r.id] || state[r.id].status === "error"));
+    const addable = results.filter(r => !r.in_library && (!state[key(r.id)] || state[key(r.id)].status === "error"));
     const addAll = fromLink ? `<p><button id="ytAddAll">Add all ${results.length} to the mix</button></p>` : "";
     $("ytResults").innerHTML = head + addAll + "<table>" + results.map(r => {
       const good = r.labels.some(l => l.startsWith("official audio"));
       const warn = r.labels.filter(l => !l.startsWith("official audio"));
-      const s = state[r.id];
+      const s = state[key(r.id)];
       return `<tr><td style="width:130px">${button(r)}</td>
         <td><a href="${r.url}" target="_blank" rel="noopener">${esc(r.title)}</a>
         <br><span class=muted>${esc(r.channel ?? "")} · ${fmt(r.duration)}</span>
@@ -59,18 +64,19 @@
   }
 
   async function add(id) {
-    const r = results.find(x => x.id === id);
-    state[id] = await (await fetch("/api/youtube/download", {
+    const r = results.find(x => x.id === id), jam = window.jamCode ?? "";
+    state[key(id, jam)] = await (await fetch("/api/youtube/download", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, title: r?.title ?? "", jam: window.jamCode ?? "" }),
+      body: JSON.stringify({ id, title: r?.title ?? "", jam }),
     })).json();
     render();
   }
 
   // Follow download progress while anything is in flight.
   setInterval(async () => {
-    if (!Object.values(state).some(s => ["queued", "finding", "downloading", "saving"].includes(s.status))) return;
-    for (const s of await (await fetch(`/api/youtube/downloads?jam=${encodeURIComponent(window.jamCode ?? "")}`)).json()) state[s.id] = s;
+    const jams = new Set(Object.values(state).filter(s => ["queued", "finding", "downloading", "saving"].includes(s.status)).map(s => s.jam));
+    for (const jam of jams)
+      for (const s of await (await fetch(`/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json()) state[key(s.id, jam)] = s;
     render();
   }, 1000);
 })();

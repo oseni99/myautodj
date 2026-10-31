@@ -20,7 +20,7 @@ function library({ deletionFails = false } = {}) {
   vm.createContext(world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
-  vm.runInContext('drawLibrary = () => {}; dl.video = { status: "done" }; yt.results = [{ id: "video", in_library: true }];', world);
+  vm.runInContext('drawLibrary = () => {}; dl[dlKey("video")] = { status: "done" }; yt.results = [{ id: "video", in_library: true }];', world);
   return { world, element, run: code => vm.runInContext(code, world) };
 }
 
@@ -28,7 +28,7 @@ test('fresh search reconciles completed downloads with current membership', asyn
   const l = library();
   await l.run('findOnYouTube()');
   assert.match(l.run('ytButton(yt.results[0])'), /data-add="video"/);
-  assert.equal(l.run('dl.video'), undefined);
+  assert.equal(l.run('dl[dlKey("video")]'), undefined);
 });
 
 for (const deletionFails of [false, true]) {
@@ -37,7 +37,7 @@ for (const deletionFails of [false, true]) {
     await l.element('songs').onclick({ preventDefault() {}, target: { closest: selector => selector === 'button[data-del]' ? { dataset: { del: 'track' } } : null } });
     assert.equal(l.run('yt.results[0].in_library'), deletionFails);
     assert.equal(l.run('incoming.length'), deletionFails ? 1 : 0);
-    assert.equal(l.run('dl.video?.status'), deletionFails ? 'done' : undefined);
+    assert.equal(l.run('dl[dlKey("video")]?.status'), deletionFails ? 'done' : undefined);
     assert.equal(/data-add="video"/.test(l.run('ytButton(yt.results[0])')), !deletionFails);
   });
 }
@@ -54,11 +54,35 @@ for (const jam of ['', 'shared']) {
       },
     });
     l.world.window.jamCode = jam;
-    l.run('dl.video = { status: "queued" };');
+    l.run('dl[dlKey("video")] = { status: "queued", jam: window.jamCode ?? "" };');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
     await l.world.refresh();
     assert.deepEqual(urls, [`/api/youtube/downloads?jam=${jam}`]);
-    assert.equal(l.run('dl.video.status'), 'done');
+    assert.equal(l.run('dl[dlKey("video")].status'), 'done');
   });
 }
+
+test('switching into a jam keeps library progress separate and polls both destinations', async () => {
+  const l = library(), urls = [];
+  Object.assign(l.world, {
+    API: '', loadTracks: async () => true, incoming: [],
+    showSetlist() {}, drawSet() {}, drawJam() {}, drawShapes() {}, tick() {},
+    post: async (_, body) => ({ json: async () => ({ ...body, status: 'queued' }) }),
+    fetch: async url => {
+      urls.push(url);
+      const jam = new URL(url, 'https://test').searchParams.get('jam');
+      return { json: async () => [{ id: 'video', status: 'done', jam }] };
+    },
+  });
+  l.run('dl[dlKey("video", "")] = { status: "downloading", jam: "", progress: 0.5 }; yt.results[0].in_library = false;');
+  l.world.window.jamCode = 'shared';
+  assert.match(l.run('ytButton(yt.results[0])'), /data-add="video"/);
+  await l.run('addFromYouTube(yt.results)');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
+  await l.world.refresh();
+  assert.deepEqual(urls, ['/api/youtube/downloads?jam=', '/api/youtube/downloads?jam=shared']);
+  assert.equal(l.run('dl[dlKey("video", "")].status'), 'done');
+  assert.equal(l.run('dl[dlKey("video", "shared")].status'), 'done');
+});

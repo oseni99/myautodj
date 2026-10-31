@@ -129,3 +129,19 @@ def test_bench_static_address_cannot_bypass_admin_check(server, deleted, monkeyp
     for path in ("/web/bench.html", "/web/%62ench.html", "/web/./bench.html", "/web/BENCH.html"):
         assert b.get(path).status_code == 404, path
     assert a.get("/bench").status_code == 200
+
+
+def test_progress_omits_completed_download_after_library_removal(server, deleted, monkeypatch):
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    tid = server._import(b"shared progress", "Shared.mp3", "ann")["id"]
+    server._import(b"shared progress", "Shared.mp3", "bob")
+    server._update(tid, status="ready")
+    monkeypatch.setattr(server, "downloads", {
+        ("ann", "video", ""): {"id": "video", "status": "done", "track_id": tid, "jam": ""},
+        ("bob", "video", ""): {"id": "video", "status": "done", "track_id": tid, "jam": ""},
+        ("ann", "pending", ""): {"id": "pending", "status": "downloading", "jam": ""},
+    })
+    assert a.delete(f"/api/tracks/{tid}").status_code == 200
+    assert [s["id"] for s in a.get("/api/youtube/downloads").json()] == ["pending"]
+    assert [s["id"] for s in b.get("/api/youtube/downloads").json()] == ["video"]
