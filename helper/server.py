@@ -155,6 +155,10 @@ _meta_lock = threading.Lock()  # each stage's worker and the page's requests all
 def _update(tid: str, **fields) -> None:
     with _meta_lock:
         meta = _read_meta(tid)
+        # "queued" always counts: a new song's meta.json is written already queued.
+        if "status" in fields and (fields["status"] != meta.get("status") or fields["status"] == "queued"):
+            # When each step started, to see where the wait goes (a new run starts at "queued").
+            meta["timeline"] = ([] if fields["status"] == "queued" else meta.get("timeline", [])) + [[fields["status"], round(time.time(), 1)]]
         meta.update(fields)
         _write_meta(tid, meta)
 
@@ -416,6 +420,9 @@ def _from_video(vid: str) -> dict | None:
 
 def _download(user: str | None, vid: str, jam: str = "") -> None:
     state = downloads[(user, vid, jam)]
+    def mark(step):
+        state["timeline"].append([step, round(time.time(), 1)])
+    mark("started")  # after "asked": the wait for a free download slot
     try:
         with _import_lock:  # the lock a delete takes too, so the song can't vanish between the check and the add
             known = _from_video(vid)
@@ -430,15 +437,21 @@ def _download(user: str | None, vid: str, jam: str = "") -> None:
         state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
         return
     state.update(status="finding")  # finding the video's streams takes most of the wait
+    mark("finding")
     found = _lookups.submit(genre.find, None, state["title"])  # while the audio downloads
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            path = youtube.download(vid, Path(tmp), lambda f: state.update(status="downloading", progress=round(f, 3)))
+            def progress(fraction):
+                if state["status"] != "downloading":
+                    mark("downloading")
+                state.update(status="downloading", progress=round(fraction, 3))
+            path = youtube.download(vid, Path(tmp), progress)
             state.update(status="saving", progress=1.0)
+            mark("saving")
             # Label uploads are titled without the artist; the saved file name has it.
             genre_lookup = found.result() or genre.find(str(path), path.name)
             meta = _import(path.read_bytes(), path.name, user, jam, youtube_id=vid, genre_lookup=genre_lookup,
-                           source_url=f"https://www.youtube.com/watch?v={vid}")
+                           source_url=f"https://www.youtube.com/watch?v={vid}", download_timeline=state["timeline"])
             state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
         state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
@@ -478,7 +491,8 @@ def youtube_download(req: DownloadRequest, request: Request):
     at = (request.state.user, req.id, req.jam)
     if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
         return downloads[at]
-    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam}
+    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam,
+                     "timeline": [["asked", round(time.time(), 1)]]}
     _downloader.submit(_download, *at)
     return downloads[at]
 

@@ -161,3 +161,24 @@ def test_only_your_own_songs_take_a_genre_fix(server, deleted):
     tid = server._import(b"ann's song", "Mine.mp3", "ann")["id"]
     assert b.post(f"/api/tracks/{tid}/genre", json={"genre": "amapiano"}).status_code == 404, "not on bob's list"
     assert a.post(f"/api/tracks/{tid}/genre", json={"genre": "amapiano"}).json()["genre"] == "amapiano"
+
+
+def test_a_youtube_add_records_when_each_step_started(server, deleted, monkeypatch):
+    def fake_download(vid, folder, progress):
+        progress(0.5)
+        progress(1.0)
+        (folder / "Timed.opus").write_bytes(b"timed song")
+        return folder / "Timed.opus"
+    monkeypatch.setattr(server.youtube, "download", fake_download)
+    monkeypatch.setattr(server.genre, "find", lambda *a: None)
+    monkeypatch.setattr(server._downloader, "submit", lambda f, *args: f(*args))
+    a, _ = sign_up(server, "ann")
+    a.post("/api/youtube/download", json={"id": "timedVideo1", "title": "Timed"})
+    meta = next(t for t in a.get("/api/tracks").json() if t.get("youtube_id") == "timedVideo1")
+    assert [s for s, _ in meta["download_timeline"]] == ["asked", "started", "finding", "downloading", "saving"], \
+        "each download step once, in order"
+    assert [s for s, _ in meta["timeline"]] == ["queued"], "the preparation steps start at queued"
+    server._update(meta["id"], status="analysing")
+    server._update(meta["id"], status="analysing")  # the same step again isn't a new start
+    steps = server._read_meta(meta["id"])["timeline"]
+    assert [s for s, _ in steps] == ["queued", "analysing"] and steps[0][1] <= steps[1][1]
