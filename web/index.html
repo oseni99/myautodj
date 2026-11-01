@@ -618,18 +618,25 @@ $("songs").onclick = async e => {
   if (add) {
     const id = add.dataset.jamadd, t = tracks.find(x => x.id === id);
     jamAdding.add(id); drawLibrary();
-    const r = await post(`/api/jams/${window.jamCode}/songs`, { id });
-    jamAdding.delete(id);
-    toast(r.ok ? `${songName(t ?? { title: "It" }).title} is in ${jamName(window.jam.host)}` : (await r.json().catch(() => ({}))).detail ?? "Couldn't add it to the jam.");
+    let said;
+    try {
+      const r = await post(`/api/jams/${window.jamCode}/songs`, { id });
+      said = r.ok ? `${songName(t ?? { title: "It" }).title} is in ${jamName(window.jam.host)}` : (await r.json().catch(() => ({}))).detail ?? "Couldn't add it to the jam.";
+    } catch { said = "Couldn't reach mydj. Check your connection and try again."; }
+    finally { jamAdding.delete(id); }
+    toast(said);
     return refresh();
   }
   if (del) return deleteSong(del.dataset.del);
 };
 async function deleteSong(id) {
   const st = mixState(), t = tracks.find(x => x.id === id);
-  const done = message => { if (message) toast(message); $("songs").dataset.html = ""; refresh(); };  // redraw, so a swiped row comes back if it stays
+  // Redraws both lists, so a swiped row comes back if the song stays.
+  const done = message => { if (message) toast(message); $("songs").dataset.html = $("onWay").dataset.html = ""; refresh(); };
   if (st.running && (st.current?.t.id === id || st.next?.B.t.id === id)) return done("This song is playing or lined up next. Stop the mix first.");
-  const r = await fetch(`/api/tracks/${id}`, { method: "DELETE" });
+  let r;
+  try { r = await fetch(`/api/tracks/${id}`, { method: "DELETE" }); }
+  catch { return done("Couldn't reach mydj. Check your connection and try again."); }
   if (!r.ok && r.status !== 404) return done((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
   const youtubeId = t?.youtube_id;
   if (youtubeId) {

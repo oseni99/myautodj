@@ -239,3 +239,23 @@ test('the ring only moves forward, carries over from download to song, and never
   s.run('tracks[0].status = "error"; for (const k in ringSince) delete ringSince[k]');
   assert.ok(s.run('ringAt("t:t1")') >= late, 'it never goes backwards');
 });
+
+test('a dropped connection on Add to jam clears "Adding" and says why', async () => {
+  const l = library(), said = [];
+  Object.assign(l.world, { post: async () => { throw new TypeError('Failed to fetch'); }, toast: m => said.push(m) });
+  l.world.window.jamCode = 'shared'; l.world.window.jam = { host: 'ann' };
+  await l.element('songs').onclick({ preventDefault() {}, target: { closest: s => s === 'button[data-jamadd]' ? { dataset: { jamadd: 'track' } } : null } });
+  assert.equal(l.run('jamAdding.size'), 0, 'not stuck on Adding');
+  assert.match(said.at(-1), /Couldn't reach mydj/);
+});
+
+test('a dropped connection on Delete brings a swiped row back in both lists', async () => {
+  const l = library(), said = [];
+  Object.assign(l.world, { fetch: async () => { throw new TypeError('Failed to fetch'); }, toast: m => said.push(m) });
+  l.element('songs').dataset.html = l.element('onWay').dataset.html = 'drawn with the row swiped away';
+  await l.run('deleteSong("track")');
+  assert.equal(l.element('songs').dataset.html, '', 'your songs redraw');
+  assert.equal(l.element('onWay').dataset.html, '', 'and so does On their way');
+  assert.match(said.at(-1), /Couldn't reach mydj/);
+  assert.equal(l.run('incoming.length'), 1, 'nothing was forgotten: the song was never deleted');
+});

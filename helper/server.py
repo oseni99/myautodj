@@ -357,7 +357,13 @@ def _add_to(user: str | None, tid: str) -> None:
 
 def _mine(user: str | None) -> list[Path]:
     """The person's songs' meta.json files, oldest first; every song with sign-in off."""
-    metas = sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)
+    dated = []
+    for p in DATA.glob("*/meta.json"):
+        try:
+            dated.append((os.path.getmtime(p), p))
+        except FileNotFoundError:  # deleted since the listing
+            pass
+    metas = [p for _, p in sorted(dated)]
     if not user:
         return metas
     mine = set(_users[user]["songs"])  # a set, so each check is one lookup, not a scan of the list
@@ -401,7 +407,8 @@ def delete_track(tid: str, request: Request):
         if not _meta_path(tid).exists() or (user and tid not in _users[user]["songs"]):
             raise HTTPException(404)
         meta = _read_meta(tid)
-        if meta["status"] not in ("ready", "error"):  # the worker is still writing to its folder
+        preparing = meta["status"] not in ("ready", "error")  # the worker is still writing to its folder
+        if preparing and not user:  # sign-in off, the song would stay listed until it's ready
             raise HTTPException(409, "Still being prepared. Try again once it's ready.")
         songs = list(_users[user]["songs"]) if user else None
         try:
@@ -411,6 +418,9 @@ def delete_track(tid: str, request: Request):
                     _save_users()
                 if not _unused(tid):
                     return {"deleted": tid}
+            if preparing:  # off your list now; its files go once the worker is done with them
+                _trash_when_done.add(tid)
+                return {"deleted": tid}
             _trash(tid, meta)
         except Exception:
             if user:
@@ -486,7 +496,13 @@ async def add_track(file: UploadFile, request: Request):
 
 @app.get("/api/tracks")
 def list_tracks(request: Request):
-    return [json.loads(p.read_text()) for p in _mine(request.state.user)]
+    tracks = []
+    for p in _mine(request.state.user):
+        try:
+            tracks.append(json.loads(p.read_text()))
+        except FileNotFoundError:  # deleted while the list was read
+            pass
+    return tracks
 
 
 # ---------- YouTube ----------
@@ -767,9 +783,9 @@ def add_to_jam(code: str, req: JamSong, request: Request):
     """Add a song from your own list; it stays on your list after the jam. YouTube songs come
     in through /api/youtube/download with the jam's code."""
     _member(code, request)
-    if req.id not in _users[request.state.user]["songs"]:
-        raise HTTPException(404)
-    with _import_lock:  # so an ending jam's cleanup can't run between the check and the add
+    with _import_lock:  # checked inside, so neither a delete nor an ending jam's cleanup can slip in before the add
+        if req.id not in _users[request.state.user]["songs"] or not _meta_path(req.id).exists():
+            raise HTTPException(404)
         try:
             new = _jam_add(code, req.id, request.state.user, from_library=True)
         except ValueError as e:
