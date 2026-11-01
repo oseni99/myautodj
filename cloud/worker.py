@@ -25,7 +25,13 @@ image = (modal.Image.debian_slim(python_version="3.11")
                       "beat-this @ git+https://github.com/CPJKU/beat_this.git@b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c")
          .run_commands("python -c 'from demucs import pretrained; pretrained.get_model(\"htdemucs\")'",
                        "python -c 'from beat_this.inference import Audio2Beats; Audio2Beats(\"final0\", device=\"cpu\")'")
-         .env({"MYDJ_DATA": "/tmp/mydj"})
+         # librosa's onset code compiles on its first run (26 s on a T4 machine): compiled once here, into
+         # the image's cache, so a new machine loads it instead (_load). For a generic processor, since
+         # Numba only reuses code built for the same one, and the machine building this image isn't the one running it.
+         .env({"MYDJ_DATA": "/tmp/mydj", "NUMBA_CACHE_DIR": "/root/numba-cache", "NUMBA_CPU_NAME": "generic"})
+         .run_commands("python -c 'import numpy as np, librosa; y = (np.random.default_rng(0).standard_normal(44100) * 0.1).astype(np.float32); "
+                       "librosa.onset.onset_strength(y=y, sr=44100, hop_length=64); "
+                       "librosa.onset.onset_detect(y=y, sr=44100, units=\"samples\", hop_length=256, backtrack=True)'")
          .add_local_python_source("analysis", "genre", "stages", "storage", "stretch"))
 app = modal.App("mydj-worker", image=image, secrets=[modal.Secret.from_name("r2")])
 CPU = dict(cpu=4, memory=4096, timeout=600)
@@ -37,8 +43,9 @@ WARM = dict(scaledown_window=180)
 def _load(what: str) -> None:
     """Load the code and models a machine needs while it starts up: Modal sends it no job until this
     is done, so a woken machine is fully ready. Measured on Modal on 2026-10-31: 32 s for the GPU
-    machine, 28 s of it librosa compiling, which Jowo's split and finish had paid inside its 51 s.
-    MYDJ_LOAD names what each function needs; analyse skips "onsets", it doesn't use them."""
+    machine, 28 s of it librosa compiling, which Jowo's split and finish had paid inside its 51 s;
+    with that compiled into the image, 7.6 s. MYDJ_LOAD names what each function needs; analyse
+    skips "onsets", it doesn't use them."""
     import numpy as np
     noise = (np.random.default_rng(0).standard_normal(44100) * 0.1).astype(np.float32)
     if "beats" in what:
