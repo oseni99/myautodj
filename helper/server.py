@@ -136,6 +136,8 @@ async def _sign_in_check(request, call_next):
         # Readable by the page, which keeps each person's queued songs and ticks under their name.
         # It proves nothing: mydj_user decides who you are.
         response.set_cookie("mydj_name", user, max_age=365 * 86400, secure=True, samesite="lax")
+    elif not KEY and request.cookies.get("mydj_name"):
+        response.delete_cookie("mydj_name", secure=True, samesite="lax")
     return response
 
 
@@ -502,7 +504,7 @@ def list_tracks(request: Request):
             tracks.append(json.loads(p.read_text()))
         except FileNotFoundError:  # deleted while the list was read
             pass
-    return tracks
+    return JSONResponse(tracks, headers={"X-Mydj-User": request.state.user or ""})
 
 
 # ---------- YouTube ----------

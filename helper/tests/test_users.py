@@ -95,6 +95,28 @@ def test_the_page_learns_who_is_signed_in_from_mydj_name(server, deleted):
     assert "mydj_name=ann" in r.headers.get("set-cookie", ""), "a name left by someone else is corrected"
 
 
+def test_tracks_identify_the_authenticated_account_not_the_readable_cookie(server, deleted):
+    a, _ = sign_up(server, "ann")
+    signed = a.cookies.get("mydj_user")
+    r = TestClient(server.app, base_url="https://testserver").get(
+        "/api/tracks", headers={"Cookie": f"mydj_user={signed}; mydj_name=bob"})
+    assert r.status_code == 200
+    assert r.headers.get("X-Mydj-User") == "ann"
+    assert isinstance(r.json(), list)
+
+
+def test_local_tracks_identify_local_mode_even_with_a_stale_name_cookie(server, deleted, monkeypatch):
+    monkeypatch.setattr(server, "KEY", "")
+    client = TestClient(server.app, base_url="https://testserver")
+    client.cookies.set("mydj_name", "ann", domain="testserver.local", path="/")
+    r = client.get("/api/tracks")
+    assert r.status_code == 200
+    assert r.headers.get("X-Mydj-User") == ""
+    assert isinstance(r.json(), list)
+    assert client.cookies.get("mydj_name") is None
+    assert "mydj_name=" not in client.get("/").request.headers.get("cookie", "")
+
+
 def test_a_video_someone_already_has_is_not_downloaded_again(server, deleted, monkeypatch):
     monkeypatch.setattr(server.genre, "find", lambda *a: None)
     monkeypatch.setattr(server._downloader, "submit", lambda f, *args: f(*args))

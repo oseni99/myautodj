@@ -45,11 +45,16 @@ const inMix = t => {
 };
 const savePicks = () => { try { localStorage.setItem(PICKED, JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 
-// Fetches your songs (and your jam, when signed in). False when the page is reloading instead.
+// Fetches your songs and jam. False when the response cannot be used by this page.
 async function loadTracks() {
-  tracks = await (await fetch(API + "/api/tracks")).json();
-  // Someone else signed in from another tab: this page still holds the last person's queue and ticks.
-  if (cookieName() !== me) { location.reload(); return false; }
+  const r = await fetch(API + "/api/tracks");
+  if (r.status === 401) { location.replace("/login"); return false; }
+  if (!r.ok) return false;
+  const owner = r.headers.get("X-Mydj-User");
+  if (owner === null) return false;
+  // Check the account that owns these songs, not a readable cookie another tab can change.
+  if (owner !== me) { location.reload(); return false; }
+  tracks = await r.json();
   // Tick before inMix first sees the track, or it would start unticked.
   const joined = tracks.filter(t => plannable(t) && incoming.some(i => i.id === t.youtube_id));
   if (joined.length) {
