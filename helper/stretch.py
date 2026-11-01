@@ -168,11 +168,21 @@ def prune(data: Path, cap: int = CACHE_CAP) -> None:
 
     A render without its map.json is still being written, so it is left alone.
     """
-    done = sorted((m.parent for m in data.glob("*/stretched/*/map.json")), key=lambda d: (d / "map.json").stat().st_mtime)
-    sizes = {d: sum(f.stat().st_size for f in d.iterdir()) for d in done}
-    total = sum(sizes.values())
-    for d in done:
+    done = []
+    for meta in data.glob("*/stretched/*/map.json"):
+        try:
+            modified, size = meta.stat().st_mtime, 0
+            for f in meta.parent.iterdir():
+                try:
+                    size += f.stat().st_size
+                except FileNotFoundError:
+                    pass
+            done.append((modified, meta.parent, size))
+        except FileNotFoundError:
+            pass
+    total = sum(size for _, _, size in done)
+    for _, d, size in sorted(done, key=lambda entry: entry[0]):
         if total <= cap:
             break
         shutil.rmtree(d, ignore_errors=True)
-        total -= sizes[d]
+        total -= size
