@@ -978,12 +978,12 @@ def peaks(tid: str):
     Read from the original once (about a second), then kept beside it as peaks.json."""
     if not _meta_path(tid).exists():
         raise HTTPException(404)
-    cached = storage.ensure(DATA / tid / "peaks.json")
-    if cached.is_file():
-        return json.loads(cached.read_text())
     with _rendering(tid):  # a delete waits for this, so it can't write into a song being deleted
         if not _meta_path(tid).exists():
             raise HTTPException(404)
+        cached = storage.ensure(DATA / tid / "peaks.json")
+        if cached.is_file():
+            return json.loads(cached.read_text())
         src = storage.ensure(DATA / tid / _read_meta(tid)["file"])
         if not src.is_file():
             raise HTTPException(404)
@@ -995,7 +995,10 @@ def peaks(tid: str):
         windows = np.array_split(audio, n) if len(audio) >= n else [audio] * n
         rms = np.array([np.sqrt(np.mean(w ** 2)) if len(w) else 0.0 for w in windows])
         out = {"duration": round(len(audio) / rate, 2), "peaks": [round(float(v), 3) for v in rms / max(rms.max(), 1e-9)]}
-        cached.write_text(json.dumps(out))
+        with tempfile.TemporaryDirectory(dir=cached.parent) as tmp:
+            pending = Path(tmp) / "peaks.json"
+            pending.write_text(json.dumps(out))
+            pending.replace(cached)
         storage.put_later(cached)
     return out
 

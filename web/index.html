@@ -345,8 +345,10 @@ let waveFor = "", nextFor = "";
 function drawWave(st, cur, dur, p, mixAt) {
   const aKey = `${cur.t.id}:${dur}`;
   if (waveFor !== aKey) {
-    waveFor = aKey; $("waveA").innerHTML = "";
-    peaks(cur.t.id).then(pk => { if (waveFor === aKey) $("waveA").innerHTML = barsOf(pk, BARS, 0, dur).map(h => barHtml(h)).join(""); });
+    waveFor = aKey;
+    const draw = pk => { if (waveFor === aKey) $("waveA").innerHTML = barsOf(pk, BARS, 0, dur).map(h => barHtml(h)).join(""); };
+    draw(null);
+    peaks(cur.t.id).then(draw);
   }
   const on = Math.floor(p * BARS);
   [...$("waveA").children].forEach((b, i) => b.classList.toggle("on", i < on));
@@ -358,12 +360,14 @@ function drawWave(st, cur, dur, p, mixAt) {
   $("stripZone").style.width = `${((mixEnd - mixAt) * 100).toFixed(2)}%`;
   const B = st.next.B, bKey = `${B.t.id}:${B.s.entry}:${n}:${mixEnd.toFixed(2)}`;
   if (nextFor !== bKey) {
-    nextFor = bKey; $("waveB").innerHTML = "";
+    nextFor = bKey;
     const ramp = Math.max(0.05, (mixEnd - mixAt) / (1 - mixAt));  // it fades in across the mix zone
-    peaks(B.t.id).then(pk => {
+    const draw = pk => {
       if (nextFor === bKey) $("waveB").innerHTML = barsOf(pk, n, B.s.entry, B.s.entry + dur * (1 - mixAt))
         .map((h, i) => barHtml(h, `; opacity: ${Math.min(1, 0.35 + 0.65 * i / n / ramp).toFixed(2)}`)).join("");
-    });
+    };
+    draw(null);
+    peaks(B.t.id).then(draw);
   }
 }
 
