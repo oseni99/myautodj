@@ -35,6 +35,7 @@
   master.connect(pre).connect(ceiling).connect(ctx.destination);
 
   const cache = new Map();
+  const completed = new Set(), retiring = new Set();
   let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false, startId = 0;
   let warming = null;  // id of a song playing from its original while it's still being prepared (warmStart)
 
@@ -518,8 +519,10 @@
       if (!running || current !== d) return;
       if (plan[currentIdx + 1]) return startMix(currentIdx + 1);
       if (warming) {
-        const nextSong = setlist.order.slice(currentIdx + 1).find(ready);
-        if (nextSong) return window.mixResume(setlist.order.map(t => t.id), nextSong.id);
+        const played = [...new Set([...completed, ...plan.slice(0, currentIdx + 1).map(s => s.t.id)])];
+        const rest = ticked().filter(t => ready(t) && !played.includes(t.id));
+        const order = planOrder(rest, $("shape").value).order;
+        if (order.length) return window.mixResume([...played, ...order.map(t => t.id)], order[0].id);
       }
       stopMix();
       window.clearMixResume?.();
@@ -546,9 +549,15 @@
     if (!running || !decks.includes(d)) return;
     const at = Math.max(ctx.currentTime + 0.2, d.when), pos = posAt(d, at), off = interp(clip.inv, pos);
     Object.assign(d, { s, t: s.t, clip, bufOffset: off - (at - d.when) });
+    if (s.t.analysis.lufs != null) {
+      d.trim.gain.setValueAtTime(d.trim.gain.value, at);
+      d.trim.gain.linearRampToValueAtTime(10 ** (boostDb(s.t) / 20), at + 0.1);
+    }
     d.srcs = d.srcs.map((old, i) => {
       const src = ctx.createBufferSource(); src.buffer = clip.bufs[STEMS[i]];
       src.connect(d.gains[STEMS[i]]); src.start(at, off);
+      retiring.add(old);
+      old.onended = () => retiring.delete(old);
       try { old.stop(at); } catch {}
       return src;
     });
@@ -582,6 +591,8 @@
     warming = null;
     timers = [];
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
+    retiring.forEach(s => { try { s.stop(); } catch {} });
+    retiring.clear();
     window.stopBeats?.();
     next?.stopBridge?.();
     decks = []; current = next = null;
@@ -642,7 +653,7 @@
       // The latest copy of each song, so one that got ready since it was planned counts as ready.
       const fixed = plan.slice(0, fixedTo + 1).map(s => songs.find(t => t.id === s.t.id) ?? s.t), ids = new Set(fixed.map(t => t.id));
       if (fixed.some(t => !plannable(t))) return;  // playing before its analysis lands: nothing to plan around yet
-      const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
+      const rest = songs.filter(t => !ids.has(t.id) && !completed.has(t.id)), tail = fixed[fixed.length - 1];
       const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
       const warm = warming && fixed.find(t => t.id === warming);
       if (!warm) replanLive(order.filter(ready));
@@ -669,6 +680,7 @@
   function play() {
     ctx.resume();
     stopMix();
+    completed.clear();
     showSetlist();
     if (!setlist.order.length) {
       // Nothing analysed to play: the newest song you added plays straight from its download, about 14 s
@@ -692,10 +704,15 @@
     ctx.resume();
     stopMix();
     showSetlist();
-    const here = new Map(setlist.order.filter(t => ready(t) || t.id === id).map(t => [t.id, t])), order = ids.map(i => here.get(i)).filter(Boolean);
+    const here = new Map(setlist.order.filter(t => ready(t) || t.id === id).map(t => [t.id, t]));
+    const fresh = !window.jamSongs && tracks.find(t => t.id === id && t.status !== "error" && t.url);
+    if (fresh) { here.set(id, fresh); seen.add(id); excluded.delete(id); }
+    const order = ids.map(i => here.get(i)).filter(Boolean);
     let idx = order.findIndex(t => t.id === id);
     if (idx < 0) { pos = undefined; idx = order.findIndex(t => ids.indexOf(t.id) > ids.indexOf(id)); }
     if (idx < 0) return false;
+    completed.clear();
+    ids.slice(0, ids.indexOf(order[idx].id)).forEach(i => completed.add(i));
     const played = order.slice(0, idx).map(t => ({ t, entry: 0, rin: 1, rout: 1, curve: [[0, 1]] }));
     cache.clear();
     if (!ready(order[idx])) { warmStart(order[idx], pos, played); return true; }
@@ -731,7 +748,7 @@
   };
 
   // For checking beat alignment from the browser console.
-  window.mixDebug = () => ({ plan, next, current, posAt, timeAt });
+  window.mixDebug = () => ({ plan, ids: [...new Set([...completed, ...plan.map(s => s.t.id)])], next, current, posAt, timeAt });
   // For the beat layer (beats.js).
   window.mixState = () => ({ running, paused, current, currentIdx, next, posAt, timeAt, warming: !!warming });
   // For the app page, which draws the set from it.

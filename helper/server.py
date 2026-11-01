@@ -938,7 +938,10 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     the bass for hip-hop's 808), so the page doesn't decode whole 4.5-minute stems.
     `stem` is one name or several joined by commas."""
     stems = stem.split(",")
-    if any(s not in stretch.STEMS or not storage.ensure(DATA / tid / f"{s}.flac").exists() for s in stems) or not 0 <= start < end <= start + 30:
+    if (len(stems) > len(stretch.STEMS) or len(stems) != len(set(stems))
+            or any(s not in stretch.STEMS for s in stems) or not 0 <= start < end <= start + 30):
+        raise HTTPException(404)
+    if any(not storage.ensure(DATA / tid / f"{s}.flac").exists() for s in stems):
         raise HTTPException(404)
     reads = [sf.read(DATA / tid / f"{s}.flac", dtype="float32", start=int(start * SR), stop=int(end * SR)) for s in stems]
     audio, sr = sum(r[0] for r in reads), reads[0][1]

@@ -80,22 +80,36 @@ def search(query: str, limit: int = 10) -> list[dict]:
             raise ValueError(message)
     opts = {**_BASE, "skip_download": True, "extract_flat": "in_playlist", "playlistend": 200}
     songs = None if link else _pool.submit(_songs, query, min(limit, 6))  # alongside the video search
-    with YoutubeDL(opts) as y:
-        info = y.extract_info(target, download=False)
     results = []
-    for i, e in enumerate(info.get("entries") or ([info] if link else [])):
-        if not e.get("id"):
-            continue
-        score, labels = _rank(e, query)
-        results.append({
-            "id": e["id"], "title": e.get("title"), "channel": e.get("channel"),
-            "duration": e.get("duration"), "views": e.get("view_count"),
-            "url": f"https://www.youtube.com/watch?v={e['id']}",
-            "labels": labels, "score": score - i,  # YouTube's own order breaks ties
-        })
+    video_error = None
+    try:
+        with YoutubeDL(opts) as y:
+            info = y.extract_info(target, download=False)
+        for i, e in enumerate(info.get("entries") or ([info] if link else [])):
+            if not e.get("id"):
+                continue
+            score, labels = _rank(e, query)
+            results.append({
+                "id": e["id"], "title": e.get("title"), "channel": e.get("channel"),
+                "duration": e.get("duration"), "views": e.get("view_count"),
+                "url": f"https://www.youtube.com/watch?v={e['id']}",
+                "labels": labels, "score": score - i,  # YouTube's own order breaks ties
+            })
+    except Exception as e:
+        if link:
+            raise
+        video_error = e
+        results = []
+        print(f"YouTube video search failed: {e!r}", flush=True)
     if link:
         return results
-    found = songs.result()
+    try:
+        found = songs.result()
+    except Exception as e:
+        if video_error is not None:
+            raise e from video_error
+        print(f"YouTube Music search failed, videos only: {e!r}", flush=True)
+        found = []
     have = {r["id"] for r in found}
     return sorted(found + [r for r in results if r["id"] not in have], key=lambda r: -r["score"])[:limit]
 
@@ -108,12 +122,8 @@ def _songs(query: str, limit: int) -> list[dict]:
     reuploads and video cuts a YouTube search brings. Its top songs rank above videos. Its later
     ones, and any whose title has none of the searched words besides the artist's name (often
     just other songs by the artist), give way to videos, for what YouTube Music lacks (freestyles,
-    new uploads). [] if YouTube Music fails."""
-    try:
-        found = YTMusic().search(query, filter="songs", limit=limit)[:limit]
-    except Exception as e:
-        print(f"YouTube Music search failed, videos only: {e!r}", flush=True)
-        return []
+    new uploads)."""
+    found = YTMusic().search(query, filter="songs", limit=limit)[:limit]
     words = lambda text: set(re.findall(r"\w+", (text or "").lower()))
     results = []
     for i, s in enumerate(f for f in found if f.get("videoId")):

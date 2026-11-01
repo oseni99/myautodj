@@ -30,7 +30,12 @@ function player(songs, { loading = false, beats = false } = {}) {
     });
     return elements.get(id);
   };
-  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} });
+  const param = () => ({
+    value: 0, ramps: [],
+    setValueAtTime(value) { this.value = value; },
+    linearRampToValueAtTime(value, time) { this.ramps.push({ value, time }); this.value = value; },
+    exponentialRampToValueAtTime() {}, cancelScheduledValues() {},
+  });
   const node = () => ({
     gain: param(), frequency: param(), Q: param(), threshold: param(), ratio: param(),
     knee: param(), attack: param(), release: param(),
@@ -380,4 +385,129 @@ test('with nothing at all to play, Play still says to tick a song', async () => 
   await settle();
   assert.equal(p.world.mixState().running, false);
   assert.match(p.element('mixNow').textContent, /Tick at least one song/);
+});
+
+
+test('a saved unanalysed download resumes at its saved position', async () => {
+  const t = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+  const p = player([t]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  assert.equal(p.world.mixResume(['pending'], 'pending', 30), true);
+  await settle();
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'pending');
+  assert.equal(st.warming, true);
+  assert(Math.abs(st.posAt(st.current, p.ctx.currentTime) - 30) < 1);
+});
+
+for (const status of ['missing', 'error']) {
+  test(`resume does not start an unavailable unanalysed download (${status})`, async () => {
+    const p = player(status === 'missing' ? [] : [{ id: 'pending', title: 'Pending.opus', status, url: '/data/pending/original.opus' }]);
+    p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+    assert.equal(p.world.mixResume(['pending'], 'pending', 30), false);
+    assert.equal(p.world.mixState().running, false);
+  });
+}
+
+test('an unanalysed original finishing moves to a song that became ready', async () => {
+  const pending = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+  const p = player([pending]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  p.element('mixPlay').onclick();
+  await settle();
+  p.world.tracks = [pending, song('next')];
+  p.world.seen.add('next');
+  p.world.showSetlist();
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current?.t.id, 'next');
+  assert.equal(p.world.mixState().running, true);
+});
+
+for (const lufs of [-15, -3]) {
+  test(`an unanalysed original adopts its analysed loudness smoothly (${lufs} LUFS)`, async () => {
+    const t = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+    const p = player([t]);
+    p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+    p.element('mixPlay').onclick();
+    await settle();
+    const deck = p.world.mixState().current;
+    assert.equal(deck.trim.gain.value, 1);
+    const analysed = song('pending');
+    analysed.analysis.lufs = lufs;
+    p.world.tracks = [analysed];
+    p.world.showSetlist();
+    await settle();
+    assert.equal(p.world.mixState().current, deck);
+    assert(deck.trim.gain.ramps.some(r => Math.abs(r.value - 10 ** (Math.min(6, -9 - lufs) / 20)) < 1e-9 && r.time > p.ctx.currentTime),
+      'the existing deck ramps to its analysed loudness');
+  });
+}
+
+test('a resumed unanalysed song ends forward without replaying earlier songs', async () => {
+  const pending = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+  const p = player([song('played'), pending, song('next')]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  assert.equal(p.world.mixResume(['played', 'pending', 'next'], 'pending', 30), true);
+  await settle();
+  const st = p.world.mixState();
+  assert.equal(st.current.t.id, 'pending');
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current?.t.id, 'next');
+});
+
+test('a completed original stays played when its analysis arrives, including after reload', async () => {
+  const pending = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+  const p = player([pending]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  p.element('mixPlay').onclick();
+  await settle();
+  p.world.tracks = [pending, song('next')];
+  p.world.seen.add('next');
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + .01;
+  p.tick(50);
+  await settle();
+  assert.equal(p.world.mixState().current?.t.id, 'next');
+  const saved = Array.from(p.world.mixDebug().ids ?? p.world.mixDebug().plan.map(s => s.t.id));
+  assert.deepEqual(saved, ['pending', 'next'], 'resume retains completed originals without analysis');
+  p.world.tracks = [song('pending'), song('next')];
+  p.world.showSetlist();
+  await settle();
+  assert.equal(p.world.mixState().next, null);
+  assert.deepEqual(Array.from(p.world.mixDebug().plan, s => s.t.id), ['next']);
+
+  const reloaded = player([pending, song('next')]);
+  reloaded.world.plannable = p.world.plannable;
+  assert.equal(reloaded.world.mixResume(saved, 'next', 10), true);
+  await settle();
+  reloaded.world.tracks = [song('pending'), song('next')];
+  reloaded.world.showSetlist();
+  await settle();
+  assert.equal(reloaded.world.mixState().next, null, 'late analysis after reload also stays played');
+  reloaded.element('mixStop').onclick();
+  reloaded.element('mixPlay').onclick();
+  await settle();
+  assert.equal(reloaded.world.mixDebug().plan.length, 2, 'a new set can play both songs again');
+});
+
+test('Stop cancels original sources still waiting for a scheduled stem replacement', async () => {
+  const pending = { id: 'pending', title: 'Pending.opus', status: 'analysing', url: '/data/pending/original.opus' };
+  const p = player([pending]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  p.element('mixPlay').onclick();
+  await settle();
+  const originals = [...p.world.mixState().current.srcs];
+  p.world.tracks = [song('pending')];
+  p.world.showSetlist();
+  await settle();
+  assert(originals.every(s => s.stopped > p.ctx.currentTime), 'replacement has a future stop');
+  const replacements = [...p.world.mixState().current.srcs];
+  p.element('mixStop').onclick();
+  assert(originals.every(s => s.stopped <= p.ctx.currentTime), 'Stop cancels originals immediately');
+  assert(replacements.every(s => s.stopped <= p.ctx.currentTime), 'Stop also cancels replacement sources');
 });

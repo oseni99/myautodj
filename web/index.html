@@ -479,7 +479,10 @@ async function findOnYouTube() {
 async function addFromYouTube(items, jam = window.jamCode ?? "") {
   items = items.filter(r => dl[dlKey(r.id, jam)]?.status !== "submitting");
   if (!items.length) return;
-  for (const r of items) dl[dlKey(r.id, jam)] = { id: r.id, jam, status: "submitting" };
+  for (const r of items) {
+    if (!jam) resetRing("y:" + r.id);
+    dl[dlKey(r.id, jam)] = { id: r.id, jam, status: "submitting" };
+  }
   // Songs you add join tonight's set by themselves once they're ready (during a jam, they go to the jam).
   if (!jam) addIncoming(items.map(r => ({ id: r.id, title: r.title })));
   for (const r of items) {
@@ -499,6 +502,10 @@ async function addFromYouTube(items, jam = window.jamCode ?? "") {
 // It only moves forward, and never reaches the end by itself: landing in your songs is the end.
 const RING = 62.83, ringMax = {}, ringSince = {}, waited = new Set(), landed = new Map();
 const ring = key => `<svg class="ring" data-ring="${key}" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle class="fill" cx="12" cy="12" r="10"/></svg>`;
+function resetRing(key) {
+  delete ringMax[key];
+  delete ringSince[key];
+}
 function ringAt(key) {
   const [kind, id] = [key[0], key.slice(2)];
   const s = kind === "y" ? dl[dlKey(id, "")] : tracks.find(t => t.id === id);
@@ -506,7 +513,7 @@ function ringAt(key) {
   const [base, span, secs] = kind === "y"
     ? step === "downloading" ? [0.45 + 0.15 * (s.progress || 0), 0, 1] : step === "saving" || step === "done" ? [0.62, 0, 1] : [0, 0.45, 20]
     : step === "planned" || step === "finishing" ? [0.8, 0.18, 50] : [0.65, 0.3, 15];
-  const since = ringSince[key + step] ??= Date.now();
+  const since = (ringSince[key] ??= {})[step] ??= Date.now();
   if (kind === "t" && s?.youtube_id) ringMax[key] ??= ringMax["y:" + s.youtube_id];  // the same song, now downloaded
   return ringMax[key] = Math.max(ringMax[key] ?? 0, base + span * (1 - Math.exp(-(Date.now() - since) / 1000 / secs)));
 }
@@ -638,8 +645,10 @@ async function deleteSong(id) {
   try { r = await fetch(`/api/tracks/${id}`, { method: "DELETE" }); }
   catch { return done("Couldn't reach mydj. Check your connection and try again."); }
   if (!r.ok && r.status !== 404) return done((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
+  resetRing("t:" + id);
   const youtubeId = t?.youtube_id;
   if (youtubeId) {
+    resetRing("y:" + youtubeId);
     delete dl[dlKey(youtubeId, "")];
     if (!window.jamCode) for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
     incoming = incoming.filter(i => i.id !== youtubeId);
@@ -758,7 +767,7 @@ setInterval(() => {  // not gated on a hidden tab, so a locked phone keeps savin
   const st = mixState();
   if (st.running && st.current) {
     wasRunning = true;
-    const saved = { ids: mixDebug().plan.map(p => p.t.id), id: st.current.t.id, pos: st.posAt(st.current, ctx.currentTime), paused: st.paused, at: Date.now() };
+    const saved = { ids: mixDebug().ids, id: st.current.t.id, pos: st.posAt(st.current, ctx.currentTime), paused: st.paused, at: Date.now() };
     try { localStorage.setItem(RESUME, JSON.stringify(saved)); } catch {}
   } else if (wasRunning) {  // Stop pressed, or the set finished: nothing to pick up
     window.clearMixResume();

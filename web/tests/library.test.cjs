@@ -232,12 +232,44 @@ test('the ring only moves forward, carries over from download to song, and never
   const s = shelf();
   s.run('dl[dlKey("yt1", "")] = { status: "downloading", progress: 1 }');
   const downloaded = s.run('ringAt("y:yt1")');
-  s.run('tracks.push({ id: "t1", youtube_id: "yt1", status: "queued" }); ringSince["t:t1queued"] = Date.now() - 600000');
+  s.run('tracks.push({ id: "t1", youtube_id: "yt1", status: "queued" }); ringSince["t:t1"] = { queued: Date.now() - 600000 }');
   const late = s.run('ringAt("t:t1")');
   assert.ok(late >= downloaded, `the song's ring starts where its download's ended: ${late} < ${downloaded}`);
   assert.ok(late < 1, `even ten minutes in, it hasn't finished: ${late}`);
   s.run('tracks[0].status = "error"; for (const k in ringSince) delete ringSince[k]');
   assert.ok(s.run('ringAt("t:t1")') >= late, 'it never goes backwards');
+});
+
+test('retrying a download starts a fresh progress ring and timing', async () => {
+  const s = shelf();
+  let now = 1000;
+  Object.assign(s.world, {
+    Date: { now: () => now }, addIncoming() {},
+    post: async (_, body) => ({ ok: true, json: async () => ({ ...body, status: 'finding' }) }),
+  });
+  s.run('drawLibrary = () => {}; dl[dlKey("yt1", "")] = { status: "finding" }; ringAt("y:yt1")');
+  now += 60000;
+  s.run('ringAt("y:yt1"); dl[dlKey("yt1", "")].status = "saving"');
+  assert.equal(s.run('ringAt("y:yt1")'), .62);
+  s.run('dl[dlKey("yt1", "")].status = "error"');
+  await s.run('addFromYouTube([{ id: "yt1" }], "")');
+  assert.equal(s.run('ringAt("y:yt1")'), 0);
+  now += 1000;
+  assert.ok(s.run('ringAt("y:yt1")') > 0);
+  assert.ok(s.run('ringAt("y:yt1")') < .1);
+});
+
+test('deleting a song clears progress for its download and processing attempt', async () => {
+  const l = library();
+  let now = 1000;
+  l.world.Date = { now: () => now };
+  l.run('tracks[0].status = "planned"; ringAt("t:track"); ringAt("y:video")');
+  now += 60000;
+  assert.ok(l.run('ringAt("t:track")') > .8);
+  await l.run('deleteSong("track")');
+  l.run('dl[dlKey("video", "")] = { status: "finding" }; tracks[0].status = "queued"');
+  assert.equal(l.run('ringAt("y:video")'), 0);
+  assert.equal(l.run('ringAt("t:track")'), .65);
 });
 
 test('a dropped connection on Add to jam clears "Adding" and says why', async () => {

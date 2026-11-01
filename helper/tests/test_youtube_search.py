@@ -103,6 +103,83 @@ def test_a_youtube_music_failure_leaves_the_video_search(monkeypatch):
     assert [r["id"] for r in youtube.search("Davido Risky")][0] == "video000001"
 
 
+class BrokenVideos(Videos):
+    def extract_info(self, url, download):
+        raise youtube.DownloadError("video search unavailable")
+
+
+def test_a_video_failure_leaves_the_music_search(monkeypatch):
+    class Music:
+        def search(self, query, filter, limit):
+            return [{"videoId": "song0000001", "title": "Risky", "artists": [{"name": "Davido"}]}]
+    monkeypatch.setattr(youtube, "YoutubeDL", BrokenVideos)
+    monkeypatch.setattr(youtube, "YTMusic", Music)
+    assert [r["id"] for r in youtube.search("Davido Risky")] == ["song0000001"]
+
+
+def test_a_music_result_parsing_failure_leaves_the_video_search(monkeypatch):
+    class Music:
+        def search(self, query, filter, limit):
+            return [{"videoId": "song0000001", "artists": [{}]}]
+    monkeypatch.setattr(youtube, "YoutubeDL", Videos)
+    monkeypatch.setattr(youtube, "YTMusic", Music)
+    assert youtube.search("Davido Risky")[0]["id"] == "video000001"
+
+
+def test_a_failed_music_future_leaves_the_video_search(monkeypatch):
+    def broken_songs(*args):
+        raise RuntimeError("music worker failed")
+    monkeypatch.setattr(youtube, "YoutubeDL", Videos)
+    monkeypatch.setattr(youtube, "_songs", broken_songs)
+    assert youtube.search("Davido Risky")[0]["id"] == "video000001"
+
+
+def test_both_search_sources_failing_raises(monkeypatch):
+    class Music:
+        def search(self, *args, **kwargs):
+            raise ConnectionError("music search unavailable")
+    monkeypatch.setattr(youtube, "YoutubeDL", BrokenVideos)
+    monkeypatch.setattr(youtube, "YTMusic", Music)
+    with pytest.raises(ConnectionError, match="music search unavailable"):
+        youtube.search("Davido Risky")
+
+
+def test_pasted_link_failure_does_not_fall_back_to_music(monkeypatch):
+    monkeypatch.setattr(youtube, "YoutubeDL", BrokenVideos)
+    monkeypatch.setattr(youtube, "_songs", lambda *args: pytest.fail("link tried music search"))
+    with pytest.raises(youtube.DownloadError, match="video search unavailable"):
+        youtube.search("https://youtu.be/dQw4w9WgXcQ")
+
+
+def test_a_video_parsing_failure_leaves_only_music_results(monkeypatch):
+    class MalformedVideos(Videos):
+        def extract_info(self, url, download):
+            return {"entries": [{"id": "partial0001", "title": "Risky"}, None]}
+    class Music:
+        def search(self, query, filter, limit):
+            return [{"videoId": "song0000001", "title": "Risky"}]
+    monkeypatch.setattr(youtube, "YoutubeDL", MalformedVideos)
+    monkeypatch.setattr(youtube, "YTMusic", Music)
+    assert [r["id"] for r in youtube.search("Risky")] == ["song0000001"]
+
+
+def test_successful_empty_music_search_is_not_an_outage(monkeypatch):
+    class Music:
+        def search(self, *args, **kwargs):
+            return []
+    monkeypatch.setattr(youtube, "YoutubeDL", BrokenVideos)
+    monkeypatch.setattr(youtube, "YTMusic", Music)
+    assert youtube.search("No matches") == []
+
+
+def test_search_limit_and_pasted_playlist_order_are_preserved(monkeypatch):
+    monkeypatch.setattr(youtube, "YoutubeDL", Videos)
+    monkeypatch.setattr(youtube, "_songs", lambda *args: [])
+    assert [r["id"] for r in youtube.search("Risky", limit=1)] == ["video000001"]
+    assert [r["id"] for r in youtube.search("https://www.youtube.com/playlist?list=PL123", limit=1)] == [
+        "video000001", "song0000001", "lyrics00001"]
+
+
 @pytest.mark.parametrize("vision_pro_works", [True, False])
 def test_download_asks_as_the_vision_pro_app_then_falls_back(monkeypatch, tmp_path, vision_pro_works):
     asked = []

@@ -21,7 +21,7 @@ function resumePage(storage = new Map()) {
     },
     ctx: { currentTime: 30, state: 'suspended', resume: () => new Promise(() => {}) },
     setInterval(fn) { interval = fn; }, mixState: () => state,
-    mixDebug: () => ({ plan: [{ t: { id: 'song' } }] }),
+    mixDebug: () => ({ plan: [{ t: { id: 'song' } }], ids: ['completed-original', 'song'] }),
     mixResume() { state.running = true; state.current = { t: { id: 'song' } }; state.posAt = () => 30; return true; },
     songName: t => ({ title: t.title }), showTab() {}, toast() {},
     document: { addEventListener(type, fn) { if (type === 'click') click = fn; } },
@@ -60,4 +60,14 @@ test('clearing a saved set dismisses its pending offer even when storage is unav
   assert.equal(page.element('resumeHint').hidden, true);
   page.tap();
   assert.equal(page.state.running, false);
+});
+
+test('saving a set includes completed originals outside the analysed plan', () => {
+  const page = resumePage();
+  page.world.mixResume();
+  page.tick();
+  const saved = JSON.parse(page.storage.get('resume'));
+  assert.deepEqual(saved.ids, ['completed-original', 'song']);
+  assert.equal(saved.id, 'song');
+  assert.equal(saved.pos, 30);
 });
