@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
+from ytmusicapi import YTMusic
 
 # yt-dlp needs a JavaScript runtime for YouTube; Node is already installed.
 _BASE = {"quiet": True, "no_warnings": True, "noprogress": True}
@@ -78,6 +79,7 @@ def search(query: str, limit: int = 10) -> list[dict]:
         else:
             raise ValueError(message)
     opts = {**_BASE, "skip_download": True, "extract_flat": "in_playlist", "playlistend": 200}
+    songs = None if link else _pool.submit(_songs, query, min(limit, 6))  # alongside the video search
     with YoutubeDL(opts) as y:
         info = y.extract_info(target, download=False)
     results = []
@@ -91,7 +93,39 @@ def search(query: str, limit: int = 10) -> list[dict]:
             "url": f"https://www.youtube.com/watch?v={e['id']}",
             "labels": labels, "score": score - i,  # YouTube's own order breaks ties
         })
-    return results if link else sorted(results, key=lambda r: -r["score"])
+    if link:
+        return results
+    found = songs.result()
+    have = {r["id"] for r in found}
+    return sorted(found + [r for r in results if r["id"] not in have], key=lambda r: -r["score"])[:limit]
+
+
+_pool = ThreadPoolExecutor(4)
+
+
+def _songs(query: str, limit: int) -> list[dict]:
+    """YouTube Music's song results: the label's own recordings, without the lyric videos,
+    reuploads and video cuts a YouTube search brings. Its top songs rank above videos. Its later
+    ones, and any whose title has none of the searched words besides the artist's name (often
+    just other songs by the artist), give way to videos, for what YouTube Music lacks (freestyles,
+    new uploads). [] if YouTube Music fails."""
+    try:
+        found = YTMusic().search(query, filter="songs", limit=limit)[:limit]
+    except Exception as e:
+        print(f"YouTube Music search failed, videos only: {e!r}", flush=True)
+        return []
+    words = lambda text: set(re.findall(r"\w+", (text or "").lower()))
+    results = []
+    for i, s in enumerate(f for f in found if f.get("videoId")):
+        entry = {"id": s["videoId"], "title": s.get("title"), "duration": s.get("duration_seconds"),
+                 "channel": ", ".join(a["name"] for a in s.get("artists") or [])}
+        score, labels = _rank(entry, query)
+        wanted = words(query) - words(entry["channel"])
+        if wanted and not wanted & words(entry["title"]):
+            score -= 60
+        results.append({**entry, "views": None, "url": f"https://www.youtube.com/watch?v={entry['id']}",
+                        "labels": ["official audio (YouTube Music)"] + labels, "score": score + 60 - 15 * i})
+    return results
 
 
 def _clean(s: str) -> str:
@@ -129,15 +163,28 @@ def download(video_id: str, folder: Path, progress) -> Path:
                     {"key": "FFmpegExtractAudio", "preferredcodec": "best"},
                     {"key": "FFmpegMetadata", "add_metadata": True},
                 ]}
-        for attempt in (1, 2):
-            try:
-                with YoutubeDL(opts) as y:
-                    info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
-                break
-            except DownloadError as e:  # a bot check is often a one-off, so try once more
-                if attempt == 2 or "not a bot" not in str(e):
-                    raise
-                time.sleep(10)
+        def fetch(clients=None):
+            extra = {"extractor_args": {"youtube": {"player_client": clients}}} if clients else {}
+            with YoutubeDL({**opts, **extra}) as y:
+                return y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        try:
+            # As YouTube's Vision Pro app: the same audio, without the ad yt-dlp's default TV app has
+            # to wait out first (0 to 15 s; measured 2026-10-31, 8 of 8 songs had no wait this way).
+            info = fetch(["visionos"])
+        except DownloadError as e:
+            if re.search(r"Video unavailable|Private video", str(e)):  # gone for every app
+                raise
+            print(f"visionos download failed, trying the default apps: {e}", flush=True)
+            for f in Path(tmp).iterdir():  # a partial file must not pass for the song
+                f.unlink()
+            for attempt in (1, 2):
+                try:
+                    info = fetch()
+                    break
+                except DownloadError as e:  # a bot check is often a one-off, so try once more
+                    if attempt == 2 or "not a bot" not in str(e):
+                        raise
+                    time.sleep(10)
         files = [f for f in Path(tmp).iterdir() if f.is_file()]
         if not files:
             raise RuntimeError("download produced no audio file")

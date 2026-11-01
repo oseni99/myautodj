@@ -13,6 +13,7 @@ python-dotenv  # reads helper/r2.env
 segno==1.6.6  # the jam's QR code
 beat-this @ git+https://github.com/CPJKU/beat_this.git
 yt-dlp[default]  # YouTube search/download; uses Node (already installed) as its JS runtime
+ytmusicapi==1.12.3  # YouTube Music's song search
 # Also needs the Rubber Band command-line tool: brew install rubberband
 # For tests: helper/.venv/bin/python -m pytest helper/tests -q
 pytest

@@ -33,7 +33,7 @@ image = (modal.Image.debian_slim(python_version="3.11")
          .apt_install("ffmpeg", "curl")
          .run_commands("curl -fsSL https://tailscale.com/install.sh | sh")
          # deno: yt-dlp's JavaScript runtime for YouTube
-         .pip_install("fastapi==0.162.0", "python-multipart==0.0.32", "yt-dlp[default]==2026.10.26", "deno==2.9.8",
+         .pip_install("fastapi==0.162.0", "python-multipart==0.0.32", "yt-dlp[default]==2026.10.26", "deno==2.9.8", "ytmusicapi==1.12.3",
                       "segno==1.6.6", "soundfile==0.14.0", "numpy==2.4.6", "boto3", "python-dotenv")
          .env({"MYDJ_DATA": "/tmp/mydj", "YTDLP_PROXY": "socks5h://localhost:1080"})
          .add_local_file(Path(__file__).with_name("tailscale-entrypoint.sh"), "/root/entrypoint.sh", copy=True)
