@@ -450,7 +450,6 @@
     stopMix();
     running = true; currentIdx = played.length; nextTrouble = "";
     const id = ++startId;
-    plan = [...played, ...makePlan([t])];
     $("mixNow").textContent = "Loading…";
     let clip;
     try { clip = await fileClip(t); } catch (e) {
@@ -458,6 +457,14 @@
       return;
     }
     if (!running || id !== startId) return;
+    if (plannable(t)) plan = [...played, ...makePlan([t])];
+    else {
+      // Not analysed yet (Play with nothing else ready): it plays whole at its own speed, standing in with
+      // only its length, until its analysis lands and the set is planned around it (showSetlist).
+      const dur = clip.map[1][0];
+      t = { ...t, analysis: { duration: dur } };
+      plan = [...played, { t, entry: 0, rin: 1, rout: 1, inEnd: 0, settleEnd: 0, end: dur, curve: [[0, 1], [dur, 1]] }];
+    }
     warming = t.id;
     const s = plan[currentIdx];
     current = startDeck(s, clip, ctx.currentTime + 0.1, Math.max(s.entry, pos ?? s.entry), 1);
@@ -634,6 +641,7 @@
       // The songs played, playing and lined up stay; the rest is planned to follow them.
       // The latest copy of each song, so one that got ready since it was planned counts as ready.
       const fixed = plan.slice(0, fixedTo + 1).map(s => songs.find(t => t.id === s.t.id) ?? s.t), ids = new Set(fixed.map(t => t.id));
+      if (fixed.some(t => !plannable(t))) return;  // playing before its analysis lands: nothing to plan around yet
       const rest = songs.filter(t => !ids.has(t.id)), tail = fixed[fixed.length - 1];
       const order = [...fixed, ...(rest.length ? planOrder([tail, ...rest], shape, tail).order.slice(1) : [])];
       const warm = warming && fixed.find(t => t.id === warming);
@@ -662,7 +670,14 @@
     ctx.resume();
     stopMix();
     showSetlist();
-    if (!setlist.order.length) { $("mixNow").textContent = window.jamSongs ? "No jam song is analysed yet." : "Tick at least one song first."; return; }
+    if (!setlist.order.length) {
+      // Nothing analysed to play: the newest song you added plays straight from its download, about 14 s
+      // before its analysis would have let it, and joins tonight's set.
+      const fresh = !window.jamSongs && [...tracks].reverse().find(t => t.status !== "error" && !plannable(t) && t.url);
+      if (fresh) { seen.add(fresh.id); excluded.delete(fresh.id); return warmStart(fresh); }
+      $("mixNow").textContent = window.jamSongs ? "No jam song is analysed yet." : "Tick at least one song first.";
+      return;
+    }
     const order = setlist.order.filter(ready);
     cache.clear();
     if (!order.length) return warmStart(setlist.order[0]);
@@ -727,7 +742,7 @@
   setInterval(() => {
     if (!running || !current) return;
     const now = ctx.currentTime, cur = current, pos = posAt(cur, now);
-    let line = `Playing: ${name(cur.t)} (${bpmAt(cur, now).toFixed(1)} BPM) at ${fmt(pos)}`;
+    let line = `Playing: ${name(cur.t)}${cur.t.analysis.bpm ? ` (${bpmAt(cur, now).toFixed(1)} BPM)` : ""} at ${fmt(pos)}`;
     if ($("beatsOn").checked && (!layerFits(cur.t) || drumsEnough(cur.t))) line += ` · beat layer resting (${drumsEnough(cur.t) ? "its own drums are enough" : "this song is already very loud"})`;
     if (next) {
       line += now < next.tRide

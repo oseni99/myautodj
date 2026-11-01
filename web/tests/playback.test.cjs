@@ -342,3 +342,42 @@ for (const afterEnd of [false, true]) {
     assert.equal(p.world.mixState().current, b.current, 'the song starts only once');
   });
 }
+
+test('Play with nothing analysed plays the newest downloaded song, then its analysis and parts take over', async () => {
+  const downloaded = id => ({ id, title: `${id}.opus`, status: 'analysing', url: `/data/${id}/original.opus` });
+  const p = player([downloaded('older'), downloaded('newest')]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  p.world.excluded.add('newest');  // never ticked: Play ticks the song it starts
+  p.element('mixPlay').onclick();
+  await settle();
+  let st = p.world.mixState();
+  assert.equal(st.running && st.warming, true, 'playing straight from the download');
+  assert.equal(st.current.t.id, 'newest', 'the newest song you added');
+  assert.equal(p.world.excluded.has('newest'), false, 'and it joins tonight\'s set');
+  p.tick(100);
+  assert.doesNotMatch(p.element('mixNow').textContent, /NaN|undefined/, 'the status line copes with no tempo yet');
+
+  p.world.tracks = [downloaded('older'), Object.assign(song('newest'), { status: 'planned', stems: undefined, stem_seconds: undefined })];
+  p.world.showSetlist();  // its analysis lands
+  await settle();
+  st = p.world.mixState();
+  assert.equal(st.warming && st.current.t.id === 'newest', true, 'it keeps playing, unbroken');
+  assert.deepEqual(Array.from(p.world.mixSetlist().order, t => t.id), ['newest'], 'and the set is planned around it');
+
+  p.world.tracks = [downloaded('older'), song('newest')];
+  p.world.showSetlist();  // its parts are ready
+  await settle();
+  st = p.world.mixState();
+  assert.equal(st.warming, false);
+  assert.equal(st.current.t.status, 'ready', 'its parts swapped in, same deck');
+  assert.equal(st.current.t.analysis.bpm, 120, 'with its real analysis');
+});
+
+test('with nothing at all to play, Play still says to tick a song', async () => {
+  const p = player([]);
+  p.world.plannable = t => !!t.analysis?.camelot;
+  p.element('mixPlay').onclick();
+  await settle();
+  assert.equal(p.world.mixState().running, false);
+  assert.match(p.element('mixNow').textContent, /Tick at least one song/);
+});
