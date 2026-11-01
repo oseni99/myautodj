@@ -972,6 +972,34 @@ def listen(tid: str):
     return Response(flac, media_type="audio/flac")
 
 
+@app.get("/api/tracks/{tid}/peaks")
+def peaks(tid: str):
+    """How loud a song is along its length: 120 values from 0 to 1, for the Mix screen's waveform.
+    Read from the original once (about a second), then kept beside it as peaks.json."""
+    if not _meta_path(tid).exists():
+        raise HTTPException(404)
+    cached = storage.ensure(DATA / tid / "peaks.json")
+    if cached.is_file():
+        return json.loads(cached.read_text())
+    with _rendering(tid):  # a delete waits for this, so it can't write into a song being deleted
+        if not _meta_path(tid).exists():
+            raise HTTPException(404)
+        src = storage.ensure(DATA / tid / _read_meta(tid)["file"])
+        if not src.is_file():
+            raise HTTPException(404)
+        import numpy as np
+        rate, n = 4000, 120
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+                             capture_output=True, check=True).stdout
+        audio = np.frombuffer(raw, dtype=np.float32)
+        windows = np.array_split(audio, n) if len(audio) >= n else [audio] * n
+        rms = np.array([np.sqrt(np.mean(w ** 2)) if len(w) else 0.0 for w in windows])
+        out = {"duration": round(len(audio) / rate, 2), "peaks": [round(float(v), 3) for v in rms / max(rms.max(), 1e-9)]}
+        cached.write_text(json.dumps(out))
+        storage.put_later(cached)
+    return out
+
+
 @app.get("/data/{path:path}")
 def data_file(path: str):
     """A song's files: from the R2 bucket through a signed link, or from this Mac when R2 is off."""

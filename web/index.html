@@ -29,11 +29,14 @@
   <section class="view" id="vMix" aria-label="Mix">
     <h1 id="nowTitle">Ready to mix</h1>
     <p id="nowArtist"></p>
-    <figure class="strip" id="strip" aria-hidden="true" hidden>
-      <div class="lane a"><div class="fill" id="stripFill"></div></div>
-      <div class="lane b" id="stripB"></div>
-      <div class="zone" id="stripZone"></div>
-      <div class="playhead" id="stripHead"></div>
+    <figure class="wave" id="strip" aria-hidden="true" hidden>
+      <div class="bars">
+        <div class="lane a" id="waveA"></div>
+        <div class="lane b" id="waveB"></div>
+        <div class="zone" id="stripZone"></div>
+        <div class="playhead" id="stripHead"></div>
+      </div>
+      <div class="times num"><span id="waveAt"></span><span id="waveLeft"></span></div>
     </figure>
     <p id="nowNext" class="num" aria-live="polite"></p>
     <div class="controls">
@@ -325,7 +328,46 @@ $("bStop").onclick = () => { $("mixStop").click(); tick(); };
 const setOrder = () => window.mixSetlist?.().order ?? [];
 const minutes = songs => Math.max(1, Math.round(songs.reduce((s, t) => s + playable(t), 0) / 60));
 
-// Four times a second: the playing song, the countdown to the next mix, the strip.
+// The Mix screen's waveform (row 9 in docs/decisions.md): each song's loudness along its length, from
+// /api/tracks/<id>/peaks. The played part turns pink; the next song shows in lilac under the mix zone.
+const BARS = 57, peaksOf = new Map();
+const peaks = id => {
+  if (!peaksOf.has(id)) peaksOf.set(id, fetch(API + `/api/tracks/${id}/peaks`).then(r => r.ok ? r.json() : null).catch(() => null));
+  return peaksOf.get(id);
+};
+// n bars over seconds [from, to) of a song; even bars while its peaks load, or if they can't.
+const barsOf = (pk, n, from, to) => Array.from({ length: n }, (_, i) => {
+  const t = from + (i + 0.5) / n * (to - from);
+  return !pk ? 0.3 : t >= pk.duration ? 0.06 : pk.peaks[Math.floor(t / pk.duration * pk.peaks.length)];
+});
+const barHtml = (h, style = "") => `<i style="height: ${Math.max(6, Math.round(h * 100))}%${style}"></i>`;
+let waveFor = "", nextFor = "";
+function drawWave(st, cur, dur, p, mixAt) {
+  const aKey = `${cur.t.id}:${dur}`;
+  if (waveFor !== aKey) {
+    waveFor = aKey; $("waveA").innerHTML = "";
+    peaks(cur.t.id).then(pk => { if (waveFor === aKey) $("waveA").innerHTML = barsOf(pk, BARS, 0, dur).map(h => barHtml(h)).join(""); });
+  }
+  const on = Math.floor(p * BARS);
+  [...$("waveA").children].forEach((b, i) => b.classList.toggle("on", i < on));
+  $("stripHead").style.transform = `translateX(${(p * 100).toFixed(2)}%)`;
+  $("waveB").hidden = $("stripZone").hidden = mixAt == null;
+  if (mixAt == null) return;
+  const mixEnd = Math.min(1, Math.max(mixAt, st.posAt(cur, st.next.end) / dur)), n = Math.max(1, Math.round(BARS * (1 - mixAt)));
+  $("waveB").style.left = $("stripZone").style.left = `${(mixAt * 100).toFixed(2)}%`;
+  $("stripZone").style.width = `${((mixEnd - mixAt) * 100).toFixed(2)}%`;
+  const B = st.next.B, bKey = `${B.t.id}:${B.s.entry}:${n}:${mixEnd.toFixed(2)}`;
+  if (nextFor !== bKey) {
+    nextFor = bKey; $("waveB").innerHTML = "";
+    const ramp = Math.max(0.05, (mixEnd - mixAt) / (1 - mixAt));  // it fades in across the mix zone
+    peaks(B.t.id).then(pk => {
+      if (nextFor === bKey) $("waveB").innerHTML = barsOf(pk, n, B.s.entry, B.s.entry + dur * (1 - mixAt))
+        .map((h, i) => barHtml(h, `; opacity: ${Math.min(1, 0.35 + 0.65 * i / n / ramp).toFixed(2)}`)).join("");
+    });
+  }
+}
+
+// Four times a second: the playing song, the countdown to the next mix, the waveform.
 function tick() {
   const st = mixState(), now = ctx.currentTime, order = setOrder();
   $("bSkip").disabled = $("bStop").disabled = !st.running;
@@ -350,11 +392,10 @@ function tick() {
   $("nowArtist").textContent = name.artist;
   $("strip").hidden = false;
   const p = Math.min(1, Math.max(0, pos / dur));
-  $("stripFill").style.transform = `scaleX(${p.toFixed(4)})`;
-  $("stripHead").style.transform = `translateX(${(p * 100).toFixed(2)}%)`;
   const mixAt = st.next ? Math.min(1, Math.max(0, st.posAt(cur, st.next.tRide) / dur)) : null;
-  $("stripB").hidden = $("stripZone").hidden = mixAt == null;
-  if (mixAt != null) $("stripB").style.left = $("stripZone").style.left = `${(mixAt * 100).toFixed(2)}%`;
+  drawWave(st, cur, dur, p, mixAt);
+  $("waveAt").textContent = fmt(pos);
+  $("waveLeft").textContent = `-${fmt(Math.max(0, dur - pos))}`;
   let line;
   if (st.warming) line = "Playing it while it gets ready. The mixing starts once it's ready, in about a minute.";
   else if (st.next) {

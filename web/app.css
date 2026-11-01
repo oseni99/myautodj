@@ -55,15 +55,19 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
 #nowTitle { font-size: 40px; line-height: 44px; font-weight: 600; padding-top: 32px; background: linear-gradient(90deg, #FFFFFF, #9B9B9B); -webkit-background-clip: text; background-clip: text; color: transparent;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 #nowArtist { margin-top: 8px; font-size: 18px; line-height: 28px; font-weight: 500; color: var(--text2); }
-.strip { position: relative; height: 80px; margin: 32px 0 0; overflow: hidden; }
-.strip .lane { position: absolute; left: 0; right: 0; height: 24px; border-radius: 8px; overflow: hidden; }
-.strip .a { top: 8px; background: var(--s2); }
-.strip .fill { height: 100%; background: var(--accent); transform-origin: left; }
-.strip .b { top: 48px; background: var(--lilac); }
-.strip .zone { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 8px; border: 1px dashed var(--text3); }
-.strip .playhead { position: absolute; inset: 0; }
-.strip .playhead::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--text); }
-.strip .fill, .strip .playhead { transition: transform 250ms linear; }
+/* row 9: the playing song's waveform, the played part pink, the next song's under the mix zone */
+.wave { margin: 32px 0 0; }
+.wave .bars { position: relative; height: 104px; }
+.wave .lane { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 2px; }
+.wave .a { top: 0; height: 64px; }
+.wave .b { top: 72px; height: 32px; }
+.wave .lane i { flex: 1; min-width: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.22); transition: background-color 300ms ease; }
+.wave .a i.on { background: var(--accent); }
+.wave .b i { background: var(--lilac); }
+.wave .zone { position: absolute; top: -4px; bottom: -4px; border-radius: 8px; border: 1px dashed var(--text3); }
+.wave .playhead { position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; transition: transform 250ms linear; }
+.wave .playhead::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: var(--text); }
+.wave .times { display: flex; justify-content: space-between; margin-top: 12px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text3); }
 #nowNext { margin-top: 12px; color: var(--soft); }
 .controls { display: flex; align-items: center; gap: 12px; padding-top: 32px; }
 #bPlay { min-width: 112px; font-size: 18px; line-height: 28px; }
@@ -134,7 +138,7 @@ svg { flex-shrink: 0; }
   @starting-style { .menu, .enter { transform: none; } }
   .row { transition: opacity 150ms ease; }
   #toast, #toast.out { transform: none; }
-  .strip .fill, .strip .playhead, .bar div, .ring .fill, .pop { transition: none; }
+  .wave .playhead, .wave .lane i, .bar div, .ring .fill, .pop { transition: none; }
   .landed { animation: none; }
 }
 
