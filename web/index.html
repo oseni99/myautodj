@@ -430,14 +430,25 @@ function takeOut(id, row) {
   row.classList.add("gone");  // fold the row away, then take it out
   setTimeout(async () => {
     if (code) {  // a jam's song comes out of the jam itself, for everyone; Undo puts it back
-      const r = await fetch(`/api/jams/${code}/songs/${id}`, { method: "DELETE" });
-      $("setList").dataset.html = "";  // redraw, so the row comes back if it stayed
-      await refresh();
-      if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't take it out of the jam.");
-      return toast(`${title} is out of ${jamName(window.jam?.host ?? me)}`, "Undo", async () => {
-        await post(`/api/jams/${code}/songs/${id}/back`);
-        refresh();
-      });
+      const redraw = async () => {
+        row.classList.remove("gone");
+        $("setList").dataset.html = "";
+        try { await refresh(); }
+        catch { drawSet(); toast("Couldn't refresh the jam. Check your connection and try again."); }
+      };
+      try {
+        const r = await fetch(`/api/jams/${code}/songs/${id}`, { method: "DELETE" });
+        if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't take it out of the jam.");
+        return toast(`${title} is out of ${jamName(window.jam?.host ?? me)}`, "Undo", async () => {
+          try {
+            const r = await post(`/api/jams/${code}/songs/${id}/back`);
+            if (!r.ok) toast((await r.json().catch(() => ({}))).detail ?? "Couldn't put it back in the jam.");
+          } catch { toast("Couldn't reach mydj. Check your connection and try again."); }
+          finally { await redraw(); }
+        });
+      } catch { toast("Couldn't reach mydj. Check your connection and try again."); }
+      finally { await redraw(); }
+      return;
     }
     excluded.add(id); savePicks(); showSetlist(); drawSet(); drawLibrary();
     toast(`${title} is out of the set`, "Undo", () => {

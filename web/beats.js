@@ -52,9 +52,9 @@
     o.connect(out); o.start(t); o.stop(t + dur);
   }
   function hiss(t, dur, out, filterType, freq, q = 1) {
-    const s = track(ctx.createBufferSource()); s.buffer = noise;
+    const s = track(ctx.createBufferSource()); s.buffer = noise; s.loop = true;
     const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q;
-    s.connect(f).connect(out); s.start(t, Math.random() * 0.5, dur);
+    s.connect(f).connect(out); s.start(t, Math.random() * 0.5); s.stop(t + dur);
     return f;
   }
 

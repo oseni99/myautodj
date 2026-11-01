@@ -370,11 +370,18 @@ def _mine(user: str | None) -> list[Path]:
     return [p for p in metas if p.parent.name in mine]
 
 
+def _check_pending_delete(tid: str) -> None:
+    if (tid in _trash_when_done and _meta_path(tid).exists()
+            and _read_meta(tid)["status"] in ("ready", "error") and _unused(tid)):
+        raise HTTPException(409, "Deletion is still finishing. Try again shortly.")
+
+
 def _import(body: bytes, filename: str, user: str | None = None, jam: str | None = None, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before. With a jam's
     code, the song goes on that jam's list instead of the person's own."""
     tid = hashlib.sha1(body).hexdigest()[:12]
     with _import_lock:
+        _check_pending_delete(tid)
         if jam:
             _jam_add(jam, tid, user, from_library=False)
         else:
@@ -410,24 +417,17 @@ def delete_track(tid: str, request: Request):
         preparing = meta["status"] not in ("ready", "error")  # the worker is still writing to its folder
         if preparing and not user:  # sign-in off, the song would stay listed until it's ready
             raise HTTPException(409, "Still being prepared. Try again once it's ready.")
-        songs = list(_users[user]["songs"]) if user else None
-        try:
-            if user:
-                with _users_lock:
-                    _users[user]["songs"].remove(tid)
-                    _save_users()
-                if not _unused(tid):
-                    return {"deleted": tid}
-            if preparing:  # off your list now; its files go once the worker is done with them
-                _trash_when_done.add(tid)
+        if user:
+            with _users_lock:
+                _users[user]["songs"].remove(tid)
+                _save_users()
+            if not _unused(tid):
                 return {"deleted": tid}
+            _trash_when_done.add(tid)
+        else:
             _trash(tid, meta)
-        except Exception:
-            if user:
-                with _users_lock:
-                    _users[user]["songs"] = songs
-                    _save_users()
-            raise
+    if user:
+        _try_trash(tid)
     return {"deleted": tid}
 
 
@@ -515,6 +515,7 @@ def _from_video(vid: str) -> dict | None:
     for p in DATA.glob("*/meta.json"):
         meta = json.loads(p.read_text())
         if meta.get("youtube_id") == vid and meta["status"] != "error":
+            _check_pending_delete(meta["id"])
             return meta
     return None
 

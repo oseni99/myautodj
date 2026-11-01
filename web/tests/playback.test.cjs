@@ -22,7 +22,7 @@ function song(id) {
 }
 
 function player(songs, { loading = false, beats = false } = {}) {
-  const elements = new Map(), intervals = [], sources = [];
+  const elements = new Map(), intervals = [], sources = [], nodes = [];
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', checked: false, children: [], style: {}, disabled: false,
@@ -36,11 +36,16 @@ function player(songs, { loading = false, beats = false } = {}) {
     linearRampToValueAtTime(value, time) { this.ramps.push({ value, time }); this.value = value; },
     exponentialRampToValueAtTime() {}, cancelScheduledValues() {},
   });
-  const node = () => ({
-    gain: param(), frequency: param(), Q: param(), threshold: param(), ratio: param(),
-    knee: param(), attack: param(), release: param(),
-    connect(target) { return target; }, disconnect() {},
-  });
+  const node = () => {
+    const n = {
+      gain: param(), frequency: param(), Q: param(), threshold: param(), ratio: param(),
+      knee: param(), attack: param(), release: param(), connections: [],
+      connect(target) { this.connections.push(target); return target; },
+      disconnect() { this.connections = []; },
+    };
+    nodes.push(n);
+    return n;
+  };
   const source = () => {
     const s = Object.assign(node(), {
       start(...args) { this.started = args; },
@@ -54,7 +59,8 @@ function player(songs, { loading = false, beats = false } = {}) {
     currentTime: 0, sampleRate: 100, destination: node(),
     createDynamicsCompressor: node, createWaveShaper: node, createGain: node,
     createBiquadFilter: node, createDelay: () => Object.assign(node(), { delayTime: param() }),
-    createBufferSource: source, createOscillator: source, createBuffer: () => buffer,
+    createBufferSource: source, createOscillator: source,
+    createBuffer: (channels, frames, sr) => ({ duration: frames / sr, sampleRate: sr, getChannelData: () => new Float32Array(frames) }),
     decodeAudioData: async () => buffer, resume() {}, suspend() {},
   };
   let release;
@@ -75,7 +81,7 @@ function player(songs, { loading = false, beats = false } = {}) {
   vm.createContext(world);
   for (const file of ['order.js', 'mix.js', 'beats.js'])
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), world, { filename: file });
-  return { world, ctx, element, sources, release, tick: ms => intervals.filter(i => i.ms === ms).forEach(i => i.fn()) };
+  return { world, ctx, element, sources, nodes, release, tick: ms => intervals.filter(i => i.ms === ms).forEach(i => i.fn()) };
 }
 
 test('a song becoming ready during first load joins the playing plan', async () => {
@@ -510,4 +516,48 @@ test('Stop cancels original sources still waiting for a scheduled stem replaceme
   p.element('mixStop').onclick();
   assert(originals.every(s => s.stopped <= p.ctx.currentTime), 'Stop cancels originals immediately');
   assert(replacements.every(s => s.stopped <= p.ctx.currentTime), 'Stop also cancels replacement sources');
+});
+
+for (const action of ['mixStop', 'mixSkip', 'mixPlay', 'completion']) {
+  test(`${action} disconnects an echo even after its transition has handed over`, async () => {
+    const b = song('b'); b.analysis.bpm = 170;
+    const c = song('c'); c.analysis.bpm = 170;
+    const p = player(action === 'mixSkip' ? [song('a'), b, c] : [song('a'), b]);
+    p.element('bigJump').value = 'echo';
+    p.element('mixPlay').onclick();
+    await settle();
+    const transition = p.world.mixState().next;
+    assert.equal(transition.style, 'reset');
+    const echo = p.nodes.find(n => n.delayTime);
+    const feedback = p.nodes.find(n => n.connections.includes(echo) && n.gain.value === .6);
+    const output = p.nodes.find(n => n.gain.value === .7);
+    assert(output.connections.length > 0);
+    p.ctx.currentTime = transition.end + .2;
+    p.tick(50);
+    await settle();
+    assert.equal(p.world.mixState().current.t.id, 'b');
+    if (action === 'completion') {
+      p.ctx.currentTime = transition.tExit + 16.1;
+      p.tick(50);
+    } else p.element(action).onclick();
+    assert.equal(output.connections.length, 0, 'echo output disconnected');
+    assert.equal(feedback.connections.length, 0, 'feedback loop disconnected');
+    assert.equal(echo.connections.length, 0, 'delay disconnected');
+    await settle();
+  });
+}
+
+test('a transition sweep keeps playing through its full noise envelope', async () => {
+  const p = player([song('a'), song('b')], { beats: true });
+  p.element('mixPlay').onclick();
+  await settle();
+  const before = p.sources.length;
+  p.tick(25);
+  const sweep = p.sources.slice(before).find(s => s.buffer && s.started[0] > p.ctx.currentTime + 1);
+  assert(sweep, 'a future noise sweep exists');
+  assert.equal(sweep.buffer.duration, 1);
+  assert.equal(sweep.loop, true, 'short noise buffer loops for the full sweep');
+  const hit = p.world.mixState().next.tSwap;
+  assert.equal(sweep.stopped, hit, 'noise stops exactly when the envelope ends');
+  assert(sweep.stopped - sweep.started[0] > sweep.buffer.duration);
 });

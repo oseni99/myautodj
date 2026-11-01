@@ -196,7 +196,8 @@ def test_a_song_can_be_heard_as_flac_while_it_is_prepared(server, deleted, tmp_p
     assert a.get("/api/tracks/nosuchsong/listen").status_code == 404
 
 
-def test_failed_storage_cleanup_keeps_the_song_retryable(server, deleted, monkeypatch):
+def test_failed_storage_cleanup_retries_without_restoring_library_membership(server, deleted, monkeypatch):
+    monkeypatch.setattr(server, "_trash_when_done", set())
     a, _ = sign_up(server, "ann")
     tid = server._import(b"retry deletion", "Retry.opus", "ann")["id"]
     server._update(tid, status="ready")
@@ -204,10 +205,11 @@ def test_failed_storage_cleanup_keeps_the_song_retryable(server, deleted, monkey
     def fail(*args):
         raise OSError("bucket unavailable")
     monkeypatch.setattr(server, "_trash", fail)
-    with pytest.raises(OSError, match="bucket unavailable"):
-        a.delete(f"/api/tracks/{tid}")
-    assert tid in ids(a)
-    assert tid in json.loads(server.USERS.read_text())["ann"]["songs"]
-    monkeypatch.setattr(server, "_trash", trash)
     assert a.delete(f"/api/tracks/{tid}").status_code == 200
     assert tid not in ids(a)
+    assert tid not in json.loads(server.USERS.read_text())["ann"]["songs"]
+    assert tid in server._trash_when_done
+    monkeypatch.setattr(server, "_trash", trash)
+    server._cleanup_pending()
+    assert tid not in server._trash_when_done
+    assert not server._meta_path(tid).exists()

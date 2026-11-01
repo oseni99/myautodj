@@ -36,6 +36,7 @@
 
   const cache = new Map();
   const completed = new Set(), retiring = new Set();
+  const echoes = new Set();
   let plan = [], current = null, currentIdx = 0, next = null, decks = [], timers = [], running = false, lateTimer = null, paused = false, startId = 0;
   let warming = null;  // id of a song playing from its original while it's still being prepared (warmStart)
 
@@ -353,7 +354,12 @@
     send.gain.setValueAtTime(0, a(0)); send.gain.linearRampToValueAtTime(0.9, a(0.5));
     A.filter.connect(send).connect(echo).connect(tone).connect(feedback).connect(echo);
     tone.connect(thin).connect(out).connect(master);
-    at(a(8), () => { send.disconnect(); out.disconnect(); });
+    const stopEcho = () => {
+      for (const node of [send, echo, tone, feedback, thin, out]) node.disconnect();
+      echoes.delete(stopEcho);
+    };
+    echoes.add(stopEcho);
+    at(a(8), stopEcho);
     A.srcs.forEach(src => src.stop(a(1)));
     // After a bridge the song drops in on the bars its drums came from, past any drumless
     // intro, unless that leaves it under 8 bars before its planned exit.
@@ -590,6 +596,7 @@
     running = false;
     warming = null;
     timers = [];
+    for (const stopEcho of echoes) stopEcho();
     decks.forEach(d => d.srcs.forEach(s => { try { s.stop(); } catch {} }));
     retiring.forEach(s => { try { s.stop(); } catch {} });
     retiring.clear();
