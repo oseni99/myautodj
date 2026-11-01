@@ -509,6 +509,7 @@ def list_tracks(request: Request):
 
 # ---------- YouTube ----------
 downloads: dict[tuple[str | None, str, str], dict] = {}  # (person, video id, jam or "") -> progress
+_downloads_lock = threading.Lock()
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
 
 
@@ -596,13 +597,14 @@ def youtube_download(req: DownloadRequest, request: Request):
     if req.jam:
         _member(req.jam, request)
     at = (request.state.user, req.id, req.jam)
-    if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
-        return downloads[at]
-    downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam,
-                     "timeline": [["asked", round(time.time(), 1)]]}
+    with _downloads_lock:
+        if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
+            return downloads[at]
+        state = downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam,
+                                 "timeline": [["asked", round(time.time(), 1)]]}
     _wake("analyse", "split_and_finish")  # they start while the song downloads
     _downloader.submit(_download, *at)
-    return downloads[at]
+    return state
 
 
 @app.get("/api/youtube/downloads")
@@ -663,8 +665,11 @@ def _cleanup_worker() -> None:
         _cleanup_pending()
 
 
-def _end_jam(code: str) -> None:
+def _end_jam(code: str, *, if_idle: bool = False) -> None:
     with _jams_lock:
+        jam = _jams.get(code)
+        if if_idle and jam and time.time() - jam["last_added"] <= JAM_IDLE:
+            return
         jam = _jams.pop(code, None)
         if jam:
             try:
@@ -683,8 +688,8 @@ def _end_jam(code: str) -> None:
 def _live_jam(code: str) -> dict | None:
     jam = _jams.get(code)
     if jam and time.time() - jam["last_added"] > JAM_IDLE:
-        _end_jam(code)
-        return None
+        _end_jam(code, if_idle=True)
+        return _jams.get(code)
     return jam
 
 

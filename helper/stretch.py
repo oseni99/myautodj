@@ -8,8 +8,10 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 import numpy as np
 import soundfile as sf
@@ -23,6 +25,8 @@ MAP_STEP = 0.25  # seconds of song between time-map key frames
 # piece takes PAD seconds of rate-1 audio either side and joins the copy with a FADE crossfade there.
 FLAT_MIN, PAD, FADE = 4.0, 1.0, 0.03
 CACHE_CAP = 2 * 1024 ** 3  # bytes of renders kept across all songs, least recently used dropped first
+_render_locks = WeakValueDictionary()
+_render_locks_guard = threading.Lock()
 
 
 def _out_times(curve: list, start: float, end: float, step: float) -> tuple[np.ndarray, np.ndarray]:
@@ -140,20 +144,23 @@ def render(folder: Path, url_base: str, start: float, end: float, curve: list) -
     key = hashlib.sha1(json.dumps([round(start, 3), round(end, 3), curve]).encode()).hexdigest()[:10]
     out_dir = folder / "stretched" / key
     meta = out_dir / "map.json"
-    if not storage.exists(meta):  # the bucket's copy, which its expiry rule may have removed
-        out_dir.mkdir(parents=True, exist_ok=True)
-        pos, out = _out_times(curve, start, end, MAP_STEP)
-        with ThreadPoolExecutor(len(STEMS)) as pool:
-            list(pool.map(lambda s: _render_stem(storage.ensure(folder / f"{s}.flac"), out_dir / f"{s}.flac", start, end, curve), STEMS))
-            list(pool.map(lambda s: storage.put(out_dir / f"{s}.flac"), STEMS))
-        meta.write_text(json.dumps({"map": [[round(o, 4), round(p, 4)] for o, p in zip(out, pos)]}))
-        storage.put(meta)  # last, so a render in the bucket always has all its stems
-    else:
-        storage.ensure(meta).touch()  # marks it recently used, so older renders get pruned first
-    prune(folder.parent)
-    result = json.loads(meta.read_text())
-    result["stems"] = {s: f"{url_base}/stretched/{key}/{s}.flac" for s in STEMS}
-    return result
+    with _render_locks_guard:
+        lock = _render_locks.setdefault(out_dir.resolve(), threading.Lock())
+    with lock:
+        if not storage.exists(meta):  # the bucket's copy, which its expiry rule may have removed
+            out_dir.mkdir(parents=True, exist_ok=True)
+            pos, out = _out_times(curve, start, end, MAP_STEP)
+            with ThreadPoolExecutor(len(STEMS)) as pool:
+                list(pool.map(lambda s: _render_stem(storage.ensure(folder / f"{s}.flac"), out_dir / f"{s}.flac", start, end, curve), STEMS))
+                list(pool.map(lambda s: storage.put(out_dir / f"{s}.flac"), STEMS))
+            meta.write_text(json.dumps({"map": [[round(o, 4), round(p, 4)] for o, p in zip(out, pos)]}))
+            storage.put(meta)  # last, so a render in the bucket always has all its stems
+        else:
+            storage.ensure(meta).touch()  # marks it recently used, so older renders get pruned first
+        prune(folder.parent)
+        result = json.loads(meta.read_text())
+        result["stems"] = {s: f"{url_base}/stretched/{key}/{s}.flac" for s in STEMS}
+        return result
 
 
 def prune(data: Path, cap: int = CACHE_CAP) -> None:
