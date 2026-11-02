@@ -188,3 +188,52 @@ def test_prune_does_not_hide_other_filesystem_errors(render_case, monkeypatch, f
     monkeypatch.setattr(Path, 'stat', fail)
     with pytest.raises(failure, match='cannot inspect cache'):
         stretch.prune(folder.parent)
+
+
+def test_prune_skips_a_render_reader_until_it_releases_its_lock(render_case, monkeypatch):
+    stretch, folder = render_case
+    import hashlib
+    import json
+    curve = [[0, 1], [10, 1]]
+    key = hashlib.sha1(json.dumps([0, 10, curve]).encode()).hexdigest()[:10]
+    directory = folder / 'stretched' / key
+    directory.mkdir(parents=True)
+    meta = directory / 'map.json'
+    meta.write_text('{"map":[]}')
+    reading, release = threading.Event(), threading.Event()
+    read_text = Path.read_text
+    def delayed_read(path, *args, **kwargs):
+        if path == meta:
+            reading.set()
+            assert release.wait(5)
+        return read_text(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', delayed_read)
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(stretch.render, folder, '/data/song', 0, 10, curve)
+        try:
+            assert reading.wait(5)
+            stretch.prune(folder.parent, cap=0)
+            assert meta.exists(), 'a live render reader must survive eviction'
+        finally:
+            release.set()
+        assert result.result(timeout=5)['map'] == []
+    stretch.prune(folder.parent, cap=0)
+    assert not directory.exists(), 'finished readers do not pin the cache forever'
+
+
+def test_prune_keeps_a_render_refreshed_after_its_scan(render_case, monkeypatch):
+    import os
+    stretch, folder = render_case
+    directory = folder / 'stretched' / 'cached'
+    directory.mkdir(parents=True)
+    meta = directory / 'map.json'
+    meta.write_text('{}')
+    iterdir = Path.iterdir
+    def refresh_after_scan(path):
+        yield from iterdir(path)
+        if path == directory:
+            old = meta.stat().st_mtime
+            os.utime(meta, (old + 5, old + 5))
+    monkeypatch.setattr(Path, 'iterdir', refresh_after_scan)
+    stretch.prune(folder.parent, cap=0)
+    assert meta.exists(), 'a stale eviction scan must not delete a recently used render'

@@ -32,7 +32,7 @@ image = (modal.Image.debian_slim(python_version="3.11")
          .run_commands("python -c 'import numpy as np, librosa; y = (np.random.default_rng(0).standard_normal(44100) * 0.1).astype(np.float32); "
                        "librosa.onset.onset_strength(y=y, sr=44100, hop_length=64); "
                        "librosa.onset.onset_detect(y=y, sr=44100, units=\"samples\", hop_length=256, backtrack=True)'")
-         .add_local_python_source("analysis", "genre", "stages", "storage", "stretch"))
+         .add_local_python_source("media", "analysis", "genre", "stages", "storage", "stretch"))
 app = modal.App("mydj-worker", image=image, secrets=[modal.Secret.from_name("r2")])
 CPU = dict(cpu=4, memory=4096, timeout=600)
 # A call with an empty tid only starts a machine: the helper sends one when the app opens or Add is

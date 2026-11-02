@@ -29,11 +29,13 @@ import soundfile as sf
 from fastapi import FastAPI, UploadFile, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from pydantic import BaseModel, Field
 
 import applemusic
 import genre
+import media
 import spotify
 import storage
 import stretch
@@ -49,6 +51,12 @@ INVITE = os.environ.get("MYDJ_INVITE", "")  # needed to sign up; unset, sign-up 
 ADMINS = {n.strip().lower() for n in os.environ.get("MYDJ_ADMINS", "").split(",") if n.strip()}  # may open /bench
 
 app = FastAPI()
+
+
+@app.exception_handler(media.MediaError)
+async def _media_error(request, error):
+    return JSONResponse({"detail": str(error)}, status_code=400)
+
 
 # ---------- people ----------
 # users.json: {name: {"salt": hex, "hash": hex, "songs": [song id, ...]}}. A song is stored once
@@ -195,6 +203,8 @@ _stem_order: list[str] = []                     # the page's order: the next son
 _stems_cv = threading.Condition()
 # With the bucket on, the heavy stages run on Modal (cloud/worker.py), several songs at once.
 REMOTE = storage.ON
+_processing: set[str] = set()  # reserved from first enqueue through the terminal stage
+_processing_lock = threading.Lock()
 WORKERS = 4 if REMOTE else 1  # one each on the Mac: two GPU jobs at once crash MPS
 
 
@@ -221,18 +231,26 @@ def _wake(*names: str) -> None:
         threading.Thread(target=lambda: [_cloud(n).spawn(*_WAKE_ARGS[n]) for n in due], daemon=True).start()
 
 
-def _advance(tid: str, status: str, **fields) -> None:
-    """Move a song to `status` and hand it to the worker for that stage."""
-    _update(tid, status=status, **fields)
-    if status == "queued":
-        jobs.put(tid)
-    elif status == "planned":
-        with _stems_cv:
-            if tid not in _planned:
-                _planned.append(tid)
-                _stems_cv.notify()
-    elif status == "finishing":
-        _finishing.put(tid)
+def _advance(tid: str, status: str, **fields) -> bool:
+    """Reserve one pipeline per song, including time waiting between stages."""
+    with _processing_lock:
+        if status == "queued" and tid in _processing:
+            return False
+        _update(tid, status=status, **fields)
+        if status in ("ready", "error"):
+            _processing.discard(tid)
+        else:
+            _processing.add(tid)
+        if status == "queued":
+            jobs.put(tid)
+        elif status == "planned":
+            with _stems_cv:
+                if tid not in _planned:
+                    _planned.append(tid)
+                    _stems_cv.notify()
+        elif status == "finishing":
+            _finishing.put(tid)
+    return True
 
 
 def _look_up(tid: str, meta: dict) -> None:
@@ -321,7 +339,7 @@ def _worker(take, stage) -> None:
         try:
             stage(tid)
         except Exception as e:  # surface the failure on the page
-            _update(tid, status="error", error=f"{type(e).__name__}: {e}")
+            _advance(tid, "error", error=f"{type(e).__name__}: {e}")
         if tid in _trash_when_done:
             _try_trash(tid)
 
@@ -381,6 +399,7 @@ def _check_pending_delete(tid: str) -> None:
 def _import(body: bytes, filename: str, user: str | None = None, jam: str | None = None, **extra) -> dict:
     """Register a song by its content; reuse its stems if it was imported before. With a jam's
     code, the song goes on that jam's list instead of the person's own."""
+    media.check_size(len(body))
     tid = hashlib.sha1(body).hexdigest()[:12]
     with _import_lock:
         _check_pending_delete(tid)
@@ -493,7 +512,17 @@ def _trash(tid: str, meta: dict) -> None:
 @app.post("/api/tracks")
 async def add_track(file: UploadFile, request: Request):
     """Songs dropped on the page."""
-    return _import(await file.read(), Path(file.filename or "song.mp3").name, request.state.user)
+    body = await file.read(media.MAX_BYTES + 1)
+    media.check_size(len(body))
+    return await run_in_threadpool(_import_upload, body, Path(file.filename or "song.mp3").name, request.state.user)
+
+
+def _import_upload(body: bytes, filename: str, user: str | None) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "audio"
+        path.write_bytes(body)
+        media.validate_file(path)
+    return _import(body, filename, user)
 
 
 @app.get("/api/tracks")
@@ -906,10 +935,10 @@ def set_genre(tid: str, req: GenreRequest, request: Request):
 @app.post("/api/reanalyse")
 def reanalyse_all(request: Request):
     """Re-run analysis on every one of your songs, keeping the stems already made."""
-    ids = [p.parent.name for p in _mine(request.state.user)]
-    for tid in ids:
-        _advance(tid, "queued")
-    return {"queued": len(ids)}
+    with _import_lock:
+        ids = [p.parent.name for p in _mine(request.state.user)]
+        queued = sum(_advance(tid, "queued") for tid in ids)
+    return {"queued": queued}
 
 
 class RenderRequest(BaseModel):
@@ -967,9 +996,14 @@ def listen(tid: str):
     src = storage.ensure(DATA / tid / _read_meta(tid)["file"])
     if not src.is_file():
         raise HTTPException(404)
-    flac = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-ar", str(SR), "-f", "flac", "-"],
-                          capture_output=True, check=True).stdout
-    return Response(flac, media_type="audio/flac")
+    media.validate_file(src)
+    with tempfile.TemporaryDirectory() as tmp:
+        flac = Path(tmp) / "listen.flac"
+        # A seekable file lets ffmpeg finish the duration header, unlike piped FLAC.
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-t", str(media.MAX_SECONDS + 1),
+                        "-ac", "2", "-ar", str(SR), str(flac)], capture_output=True, check=True)
+        media.check_duration(sf.info(flac).duration)
+        return Response(flac.read_bytes(), media_type="audio/flac")
 
 
 @app.get("/api/tracks/{tid}/peaks")
@@ -987,10 +1021,12 @@ def peaks(tid: str):
         src = storage.ensure(DATA / tid / _read_meta(tid)["file"])
         if not src.is_file():
             raise HTTPException(404)
+        media.validate_file(src)
         import numpy as np
         rate, n = 4000, 120
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-t", str(media.MAX_SECONDS + 1), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
                              capture_output=True, check=True).stdout
+        media.check_duration(len(raw) / (4 * rate))
         audio = np.frombuffer(raw, dtype=np.float32)
         windows = np.array_split(audio, n) if len(audio) >= n else [audio] * n
         rms = np.array([np.sqrt(np.mean(w ** 2)) if len(w) else 0.0 for w in windows])

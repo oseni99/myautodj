@@ -63,6 +63,7 @@ def test_sign_in_is_required_when_key_set(server, monkeypatch):
 
 
 def test_a_dropped_song_is_imported_once(server, monkeypatch):
+    monkeypatch.setattr(server.media, "validate_file", lambda path: None)
     monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))  # no analysis
     c = TestClient(server.app)
     ids = [c.post("/api/tracks", files={"file": ("Song.MP3", b"same bytes")}).json()["id"] for _ in range(2)]
@@ -73,6 +74,7 @@ def test_a_dropped_song_is_imported_once(server, monkeypatch):
 
 def test_two_quick_deletes_give_one_delete_and_one_not_found(server, monkeypatch, tmp_path):
     import threading, time
+    monkeypatch.setattr(server.media, "validate_file", lambda path: None)
     monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)  # the Mac's Trash, without touching the real one
     (tmp_path / ".Trash").mkdir()

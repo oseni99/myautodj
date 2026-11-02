@@ -16,6 +16,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 from ytmusicapi import YTMusic
 
+import media
+
 # yt-dlp needs a JavaScript runtime for YouTube; Node is already installed.
 _BASE = {"quiet": True, "no_warnings": True, "noprogress": True}
 if shutil.which("node"):
@@ -154,6 +156,7 @@ def _filename(info: dict) -> str:
 def download(video_id: str, folder: Path, progress) -> Path:
     """Download the best audio of a video into `folder`. `progress(fraction)` is called as it goes."""
     def hook(d):
+        media.check_size(d.get("downloaded_bytes") or 0)
         if d["status"] == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
             if total:
@@ -161,8 +164,15 @@ def download(video_id: str, folder: Path, progress) -> Path:
             elif d.get("fragment_count"):  # YouTube often streams in chunks with no total size
                 progress(min((d.get("fragment_index") or 0) / d["fragment_count"], 1.0))
 
+    def supported(info, *, incomplete=False):
+        if info.get("is_live"):
+            raise media.MediaError("Live streams cannot be imported. Choose a song under 10 minutes.")
+        if info.get("duration") is not None:
+            media.check_duration(info["duration"])
+        media.check_size(info.get("filesize") or info.get("filesize_approx") or 0)
+
     with tempfile.TemporaryDirectory() as tmp:
-        opts = {**_BASE,
+        opts = {**_BASE, "match_filter": supported, "max_filesize": media.MAX_BYTES,
                 "format": "bestaudio/best",
                 # In the cloud, downloads go out through the home network; YouTube blocks cloud addresses.
                 **({"proxy": os.environ["YTDLP_PROXY"]} if os.environ.get("YTDLP_PROXY") else {}),
@@ -199,6 +209,7 @@ def download(video_id: str, folder: Path, progress) -> Path:
         if not files:
             raise RuntimeError("download produced no audio file")
         src = files[0]
+        media.validate_file(src)
         dest = folder / f"{_filename(info)}{src.suffix}"
         if dest.exists():
             dest = folder / f"{dest.stem} [{video_id}]{src.suffix}"

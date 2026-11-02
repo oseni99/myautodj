@@ -181,8 +181,20 @@ def prune(data: Path, cap: int = CACHE_CAP) -> None:
         except FileNotFoundError:
             pass
     total = sum(size for _, _, size in done)
-    for _, d, size in sorted(done, key=lambda entry: entry[0]):
+    for modified, d, size in sorted(done, key=lambda entry: entry[0]):
         if total <= cap:
             break
-        shutil.rmtree(d, ignore_errors=True)
-        total -= size
+        with _render_locks_guard:
+            lock = _render_locks.setdefault(d.resolve(), threading.Lock())
+        if not lock.acquire(blocking=False):
+            continue
+        try:
+            try:
+                if (d / "map.json").stat().st_mtime != modified:
+                    continue  # a reader refreshed it after this scan
+            except FileNotFoundError:
+                continue
+            shutil.rmtree(d, ignore_errors=True)
+            total -= size
+        finally:
+            lock.release()

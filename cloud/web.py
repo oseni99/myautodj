@@ -38,7 +38,7 @@ image = (modal.Image.debian_slim(python_version="3.11")
          .env({"MYDJ_DATA": "/tmp/mydj", "YTDLP_PROXY": "socks5h://localhost:1080"})
          .add_local_file(Path(__file__).with_name("tailscale-entrypoint.sh"), "/root/entrypoint.sh", copy=True)
          .entrypoint(["/root/entrypoint.sh"])
-         .add_local_python_source("server", "applemusic", "genre", "spotify", "storage", "stretch", "youtube")
+         .add_local_python_source("media", "server", "applemusic", "genre", "spotify", "storage", "stretch", "youtube")
          .add_local_dir(HELPER.parent / "web", "/web"))  # server.py serves ROOT.parent / "web", and ROOT is /root
 app = modal.App("mydj-web", image=image, secrets=[
     modal.Secret.from_name("r2"), modal.Secret.from_name("tailscale-auth"), modal.Secret.from_name("mydj-web"),

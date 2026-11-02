@@ -3,6 +3,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import youtube  # noqa: E402
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def fake_media_probe(monkeypatch):
+    monkeypatch.setattr(youtube.media, "validate_file", lambda path: None)
 
 
 class FakeYoutubeDL:
@@ -62,3 +68,25 @@ def test_other_download_errors_are_not_retried(tmp_path, monkeypatch):
     except youtube.DownloadError:
         pass
     assert len(calls) == 1, "a video that's gone shouldn't be tried again"
+
+
+@pytest.mark.parametrize('info', [{'duration': 601}, {'filesize': 128 * 1024 * 1024 + 1}, {'is_live': True}])
+def test_unsupported_video_is_rejected_before_media_download(tmp_path, monkeypatch, info):
+    class Checked(FakeYoutubeDL):
+        def extract_info(self, url, download):
+            self.opts['match_filter'](info, incomplete=False)
+            pytest.fail('unsupported media reached the download')
+    monkeypatch.setattr(youtube, 'YoutubeDL', Checked)
+    with pytest.raises(youtube.media.MediaError):
+        youtube.download('abc123', tmp_path, lambda f: None)
+    assert not list(tmp_path.iterdir())
+
+
+def test_download_with_unknown_size_stops_at_byte_limit(tmp_path, monkeypatch):
+    class Growing(FakeYoutubeDL):
+        def extract_info(self, url, download):
+            self.opts['progress_hooks'][0]({'status': 'downloading', 'downloaded_bytes': youtube.media.MAX_BYTES + 1})
+            pytest.fail('oversized download continued')
+    monkeypatch.setattr(youtube, 'YoutubeDL', Growing)
+    with pytest.raises(youtube.media.MediaError):
+        youtube.download('abc123', tmp_path, lambda f: None)

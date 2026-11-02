@@ -20,6 +20,7 @@ def server(tmp_path_factory):
 @pytest.fixture
 def deleted(server, monkeypatch, tmp_path):
     """Sign-in on, nobody signed up yet; returns the songs fully deleted from the bucket."""
+    monkeypatch.setattr(server.media, "validate_file", lambda path: None)
     monkeypatch.setattr(server, "KEY", "k3y")
     monkeypatch.setattr(server, "INVITE", "come in")
     monkeypatch.setattr(server, "_users", {})

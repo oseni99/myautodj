@@ -9,6 +9,7 @@ import soundfile as sf
 import essentia.standard as es
 
 import genre
+import media
 
 SR = 44100
 # Afrobeats ~95-110, amapiano ~110-115. Fold detected tempo into this window
@@ -151,8 +152,10 @@ def audio_quality(audio: np.ndarray, path: str) -> dict:
 
 def load_mono(path: str) -> np.ndarray:
     """Decode any format (incl. Opus/WebM from YouTube) to mono float32 at SR via ffmpeg."""
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
+    media.validate_file(Path(path))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", str(media.MAX_SECONDS + 1), "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
                          capture_output=True, check=True).stdout
+    media.check_duration(len(raw) / (4 * SR))
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 

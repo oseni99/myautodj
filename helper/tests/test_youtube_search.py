@@ -198,6 +198,7 @@ def test_download_asks_as_the_vision_pro_app_then_falls_back(monkeypatch, tmp_pa
             (folder / "song.opus").write_bytes(b"audio")
             return {"id": "song0000001", "track": "Risky", "artist": "Davido, Popcaan"}
 
+    monkeypatch.setattr(youtube.media, "validate_file", lambda path: None)
     monkeypatch.setattr(youtube, "YoutubeDL", Fetch)
     path = youtube.download("song0000001", tmp_path, lambda f: None)
     assert asked == ([["visionos"]] if vision_pro_works else [["visionos"], None])
