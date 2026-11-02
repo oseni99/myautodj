@@ -704,6 +704,23 @@
     startMix(0, undefined, true);
   }
   $("mixPlay").onclick = play;
+  // Play one song you asked for (Play when ready, or Play on "is ready"): from its download if it isn't
+  // analysed yet, then the set planned to start from it. False if it can't play yet.
+  window.mixPlaySong = id => {
+    const t = tracks.find(x => x.id === id);
+    if (!t || t.status === "error" || !t.url) return false;
+    ctx.resume();
+    stopMix();
+    completed.clear();
+    seen.add(t.id); excluded.delete(t.id);  // it joins tonight's set
+    showSetlist();
+    cache.clear();
+    if (!ready(t)) { warmStart(t); return true; }
+    const others = setlist.order.filter(x => x.id !== t.id);
+    plan = makePlan(planOrder([t, ...others], $("shape").value, t).order.filter(ready));
+    startMix(0, undefined, true);
+    return true;
+  };
   // Pick up a set after a reload (index.html saves where it was): the saved order, from song `id` at `pos`.
   // The songs before it stay in the plan as played, so they don't come round again. A song that's gone, or
   // a spot already inside its mix, carries on from the start of the next song still here.

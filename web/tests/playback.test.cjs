@@ -561,3 +561,21 @@ test('a transition sweep keeps playing through its full noise envelope', async (
   assert.equal(sweep.stopped, hit, 'noise stops exactly when the envelope ends');
   assert(sweep.stopped - sweep.started[0] > sweep.buffer.duration);
 });
+
+test('mixPlaySong plays the song asked for: from its download before analysis, or the set starting from it', async () => {
+  const fresh = { id: 'asked', title: 'asked.opus', status: 'analysing', url: '/data/asked/original.opus' };
+  const newer = { id: 'newer', title: 'newer.opus', status: 'analysing', url: '/data/newer/original.opus' };
+  let p = player([fresh, newer]);
+  p.world.plannable = t => !!t.analysis?.camelot && t.status !== 'error';
+  assert.equal(p.world.mixPlaySong('asked'), true);
+  await settle();
+  assert.equal(p.world.mixState().current.t.id, 'asked', 'the one asked for, not the newest');
+  assert.equal(p.world.mixState().warming, true, 'straight from its download');
+
+  p = player([song('a'), song('b'), song('c')]);
+  p.world.plannable = t => !!t.analysis?.camelot;
+  assert.equal(p.world.mixPlaySong('c'), true);
+  await settle();
+  assert.equal(p.world.mixState().current.t.id, 'c', 'a ready song starts the set from itself');
+  assert.equal(p.world.mixPlaySong('missing'), false);
+});

@@ -23,7 +23,7 @@ function resumePage(storage = new Map()) {
     setInterval(fn) { interval = fn; }, mixState: () => state,
     mixDebug: () => ({ plan: [{ t: { id: 'song' } }], ids: ['completed-original', 'song'] }),
     mixResume() { state.running = true; state.current = { t: { id: 'song' } }; state.posAt = () => 30; return true; },
-    songName: t => ({ title: t.title }), showTab() {}, toast() {},
+    songName: t => ({ title: t.title }), showTab() {}, toast() {}, clearFirstPlay() {},
     document: { addEventListener(type, fn) { if (type === 'click') click = fn; } },
   };
   world.window = world;

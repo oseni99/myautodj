@@ -97,6 +97,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
 .song input[type=checkbox] { flex-shrink: 0; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
 /* row 8: a song on its way has a ring where its tick box will be, and lands in your songs with a glow */
 .wait { cursor: default; }
+[data-first-play] { flex-shrink: 0; white-space: nowrap; }
 .wait .title { color: var(--text2); }
 .ring { transform: rotate(-90deg); }
 .ring circle { fill: none; stroke: var(--s3); stroke-width: 3; }

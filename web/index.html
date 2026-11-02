@@ -317,13 +317,14 @@ $("shapes").onclick = e => {
 drawShapes();
 
 $("bPlay").onclick = () => {
+  clearFirstPlay(); drawLibrary();
   const st = mixState();
   if (st.running) return $("mixPause").click();
   $("mixPlay").click();  // within the tap, so the iPhone lets the sound start
   tick();
 };
 $("bSkip").onclick = () => $("mixSkip").click();
-$("bStop").onclick = () => { $("mixStop").click(); tick(); };
+$("bStop").onclick = () => { clearFirstPlay(); $("mixStop").click(); drawLibrary(); tick(); };
 
 const setOrder = () => window.mixSetlist?.().order ?? [];
 const minutes = songs => Math.max(1, Math.round(songs.reduce((s, t) => s + playable(t), 0) / 60));
@@ -373,6 +374,9 @@ function drawWave(st, cur, dur, p, mixAt) {
 
 // Four times a second: the playing song, the countdown to the next mix, the waveform.
 function tick() {
+  const request = firstPlay;
+  syncFirstPlay();
+  if (request !== firstPlay) drawLibrary();
   const st = mixState(), now = ctx.currentTime, order = setOrder();
   $("bSkip").disabled = $("bStop").disabled = !st.running;
   const playing = st.running && !st.paused;  // SVGs have no .hidden property, only the attribute
@@ -505,6 +509,81 @@ function takeOut(id, row) {
 // ---------- library ----------
 let libEditing = false, yt = { q: "", results: [], note: "", link: false, busy: false }, dl = {};
 const dlKey = (id, jam = window.jamCode ?? "") => `${jam}:${id}`;
+// A first-song offer belongs to this page, never to saved incoming songs or ticks.
+let firstPlay = null;  // null or { youtubeId, title, phase: "offered" | "armed" | "starting" }
+function clearFirstPlay() {
+  const request = firstPlay;
+  firstPlay = null;
+  if (request?.phase === "starting" && mixState().running && !mixState().current) $("mixStop").click();
+}
+function syncFirstPlay() {
+  const request = firstPlay;
+  if (!request) return;
+  const t = tracks.find(t => t.youtube_id === request.youtubeId), st = mixState();
+  if (window.jamCode || window.jamSongs || (!t && !incoming.some(i => i.id === request.youtubeId))) return clearFirstPlay();
+  if (t?.status === "error" || dl[dlKey(request.youtubeId, "")]?.status === "error") {
+    if (request.phase !== "offered") { clearFirstPlay(); firstPlay = { ...request, phase: "offered" }; }
+    return;
+  }
+  if (request.phase === "starting") {
+    if (st.current) firstPlay = null;
+    else if (!st.running) firstPlay = { ...request, phase: "offered" };
+    return;
+  }
+  if (st.running) return clearFirstPlay();
+  if (request.phase === "offered" && t?.url && !request.told) {
+    // Its row may be out of view in the list, so the moment it can play also gets the message bar, once.
+    firstPlay = { ...request, told: true };
+    toast(`${songName(t).title} is ready`, "Play", () => { if (firstPlay?.youtubeId === request.youtubeId) armFirstPlay(); });
+    return;
+  }
+  if (request.phase !== "armed" || !t?.url) return;
+  if (ctx.state !== "running") return;
+  firstPlay = { ...request, phase: "starting" };
+  if (!mixPlaySong(t.id)) firstPlay = { ...request, phase: "offered" };
+}
+function chooseFirstPlay(e) {
+  const button = e.target.closest("button[data-first-play]");
+  if (!button) return false;
+  e.preventDefault();
+  if (!firstPlay || button.dataset.firstPlay !== firstPlay.youtubeId) return true;
+  if (button.dataset.cancel !== undefined) {
+    const request = firstPlay;
+    clearFirstPlay(); firstPlay = { ...request, phase: "offered" };
+    drawLibrary(); return true;
+  }
+  if (firstPlay.phase === "starting" || (firstPlay.phase === "armed" && ctx.state === "running")) return true;
+  armFirstPlay();
+  return true;
+}
+function armFirstPlay() {
+  const request = firstPlay = { ...firstPlay, phase: "armed" };
+  const blocked = () => {
+    if (firstPlay !== request) return;
+    firstPlay = { ...request, phase: "offered" };
+    drawLibrary();
+  };
+  try {
+    const resumed = ctx.resume();  // inside this tap, while the browser allows sound
+    Promise.resolve(resumed).then(() => {
+      if (firstPlay !== request) return;
+      if (ctx.state !== "running") return blocked();
+      syncFirstPlay(); drawLibrary();
+    }).catch(blocked);
+  } catch { blocked(); }
+  drawLibrary();
+}
+function firstPlayRow(youtubeId) {
+  if (!firstPlay || firstPlay.youtubeId !== youtubeId) return { status: "", action: "" };
+  const t = tracks.find(t => t.youtube_id === youtubeId);
+  if (t?.status === "error" || dl[dlKey(youtubeId, "")]?.status === "error") return { status: "", action: "" };
+  const available = !!t?.url;
+  const phase = firstPlay.phase === "armed" && available && ctx.state !== "running" ? "offered" : firstPlay.phase;
+  return {
+    status: phase === "armed" ? "Will play when ready" : phase === "starting" ? "Starting…" : available ? "Your song is ready" : "",
+    action: `<button class="btn small" data-first-play="${esc(youtubeId)}"${phase === "armed" ? ' data-cancel=""' : ""}${phase === "starting" ? " disabled" : ""}>${phase === "armed" ? "Cancel" : phase === "starting" ? "Starting…" : available ? "Play" : "Play when ready"}</button>`,
+  };
+}
 $("libEdit").onclick = () => { libEditing = !libEditing; $("libEdit").textContent = libEditing ? "Done" : "Edit"; drawLibrary(); };
 const query = () => $("q").value.trim();
 const isLink = q => /^https?:\/\//i.test(q);
@@ -535,6 +614,8 @@ async function findOnYouTube() {
 async function addFromYouTube(items, jam = window.jamCode ?? "") {
   items = items.filter(r => dl[dlKey(r.id, jam)]?.status !== "submitting");
   if (!items.length) return;
+  if (!jam && !window.jamSongs && !mixState().running && (!firstPlay || firstPlay.phase === "offered"))
+    firstPlay = { youtubeId: items[0].id, title: items[0].title, phase: "offered" };
   for (const r of items) {
     if (!jam) resetRing("y:" + r.id);
     dl[dlKey(r.id, jam)] = { id: r.id, jam, status: "submitting" };
@@ -586,6 +667,7 @@ function ytButton(r) {
 }
 
 function drawLibrary() {
+  syncFirstPlay();
   const q = query(), ql = q.toLowerCase(), link = isLink(q), jam = !!window.jamCode;
   for (const t of tracks) if (plannable(t)) inMix(t);  // sets up each song's tick
   const inSet = tracks.filter(t => plannable(t) && !excluded.has(t.id)).length;
@@ -621,16 +703,17 @@ function drawLibrary() {
   const preparing = tracks.filter(t => !usable(t) && t.status !== "error");
   $("onWayBox").hidden = !(coming.length || preparing.length);
   $("onWay").classList.toggle("editing", libEditing);
+  const joins = !jam && mixState().running ? "Joins the set when it can play" : "";
   draw($("onWay"), coming.map(i => {
-    const s = dl[dlKey(i.id, "")], n = songName(i);
+    const s = dl[dlKey(i.id, "")], n = songName(i), first = firstPlayRow(i.id);
     if (s?.status === "error") return `<li class="item enter"><div class="text"><span class="title clip">${esc(n.title)}</span>
       <span class="sub err">${plainError(s.error)}</span></div>
       <button class="btn small" data-retry="${i.id}">Retry</button><button class="btn small" data-forget="${i.id}">Remove</button></li>`;
-    return `<li class="item wait enter" data-wait="${esc(n.title)}">${ring(`y:${i.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div></li>`;
+    return `<li class="item wait enter" data-wait="${esc(n.title)}">${ring(`y:${i.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(first.status || joins || n.artist || " ")}</span></div>${first.action}</li>`;
   }).concat(preparing.map(t => {
-    const n = songName(t);
+    const n = songName(t), first = firstPlayRow(t.youtube_id);
     return `<li class="enter">${swipeRow("onWay", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`,
-      `<div class="item wait" data-wait="${esc(n.title)}">${ring(`t:${t.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div></div>`)}</li>`;
+      `<div class="item wait" data-wait="${esc(n.title)}">${ring(`t:${t.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(first.status || joins || n.artist || " ")}</span></div>${first.action}</div>`)}</li>`;
   })).join(""));
   ringTick();  // before the first paint, so a new ring starts where the old one was
   for (const i of coming) waited.add(i.id);
@@ -644,9 +727,9 @@ function drawLibrary() {
   for (const t of mine) if (waited.delete(t.id) | waited.delete(t.youtube_id)) landed.set(t.id, Date.now());
   const st = mixState(), busy = id => st.running && (st.current?.t.id === id || st.next?.B.t.id === id);
   draw($("songs"), mine.map(t => {
-    const n = songName(t), ok = plannable(t), err = t.status === "error", fresh = Date.now() - (landed.get(t.id) ?? 0) < 1600;
+    const n = songName(t), first = firstPlayRow(t.youtube_id), ok = plannable(t), err = t.status === "error", fresh = Date.now() - (landed.get(t.id) ?? 0) < 1600;
     const status = err ? `<span class="sub err">${esc(t.error ? "Couldn't prepare this song." : "Something went wrong with this song.")}</span>`
-      : `<span class="sub clip">${esc(n.artist || " ")}</span>`;
+      : `<span class="sub clip">${esc(first.status || n.artist || " ")}</span>`;
     // Hosting a jam: the set is the jam's songs, so each of yours can be added to it instead of ticked.
     const toJam = !jam || t.status !== "ready" ? ""
       : window.jamBy.has(t.id) ? '<button class="btn small ghost" style="min-width: 104px" disabled>In the jam</button>'
@@ -654,7 +737,7 @@ function drawLibrary() {
     const row = `<label class="item song${fresh ? " landed" : ""}">
       ${jam ? "" : `<input type="checkbox" data-tick="${t.id}"${fresh ? ' class="pop"' : ""} ${ok && !excluded.has(t.id) ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="${esc(n.title)}${n.artist ? " by " + esc(n.artist) : ""}">`}
       <div class="text"><span class="title clip">${esc(n.title)}</span>${status}</div>
-      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${toJam}</label>`;
+      ${busy(t.id) && st.current?.t.id === t.id ? '<span class="tag">Playing</span>' : ""}${first.action}${toJam}</label>`;
     // Swipe a song left (or press Edit) for its Delete button, during a jam too: deleting takes it
     // off your list only, and the server keeps it while a jam has it.
     return `<li${fresh ? ' class="enter"' : ""}>${swipeRow("songs", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`, row)}</li>`;
@@ -676,6 +759,7 @@ $("songs").onchange = e => {
 };
 const jamAdding = new Set();
 $("songs").onclick = async e => {
+  if (chooseFirstPlay(e)) return;
   const del = e.target.closest("button[data-del]"), add = e.target.closest("button[data-jamadd]");
   if (del || add) e.preventDefault();  // a button inside the label would tick the box too
   if (add) {
@@ -704,6 +788,7 @@ async function deleteSong(id) {
   resetRing("t:" + id);
   const youtubeId = t?.youtube_id;
   if (youtubeId) {
+    if (firstPlay?.youtubeId === youtubeId) clearFirstPlay();
     resetRing("y:" + youtubeId);
     delete dl[dlKey(youtubeId, "")];
     if (!window.jamCode) for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
@@ -719,11 +804,12 @@ $("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.re
 $("ytList").onclick = e => { const b = e.target.closest("button[data-add]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.add)]); };
 swipeable($("onWay"), { commit: 260, flick: false, act: id => deleteSong(id) });
 $("onWay").onclick = e => {
+  if (chooseFirstPlay(e)) return;
   const retry = e.target.closest("button[data-retry]"), forget = e.target.closest("button[data-forget]"), wait = e.target.closest("[data-wait]");
   if (e.target.closest("button[data-del]")) return deleteSong(e.target.closest("button[data-del]").dataset.del);
   if (wait) toast(`${wait.dataset.wait} joins your songs when it can play, in under a minute.`);
   if (retry) addFromYouTube([incoming.find(i => i.id === retry.dataset.retry)], "");
-  if (forget) { incoming = incoming.filter(i => i.id !== forget.dataset.forget); saveIncoming(); drawLibrary(); }
+  if (forget) { if (firstPlay?.youtubeId === forget.dataset.forget) clearFirstPlay(); incoming = incoming.filter(i => i.id !== forget.dataset.forget); saveIncoming(); drawLibrary(); }
 };
 
 // ---------- jam ----------
@@ -749,7 +835,7 @@ function drawJam() {
       <div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist ? n.artist + ", " : "")}added by ${esc(by === me ? "you" : by)}${t && t.status !== "ready" ? " · " + getting(t).toLowerCase() : ""}</span></div></li>`;
   }).join("") : '<li class="hint">Waiting for friends to add songs.</li>');
 }
-$("jamStart").onclick = async () => { await post("/api/jams"); refresh(); };
+$("jamStart").onclick = async () => { clearFirstPlay(); drawLibrary(); await post("/api/jams"); refresh(); };
 $("jamAdd").onclick = () => showTab("vLib");  // the host adds from their own library, in the app
 // Join by typing the code: six boxes, filled as you type, with the real input lying invisibly on top.
 // The result stays until you type again: the keyboard closing (blur) must not hide "Open Ada's jam".
@@ -842,6 +928,7 @@ function offerResume() {
   ctx.resume().then(() => ctx.state === "running" && resumeOffer && resumeNow()).catch(() => {});  // allowed without a tap here
 }
 function resumeNow() {
+  clearFirstPlay();
   const r = resumeOffer;
   resumeOffer = null;
   $("resumeHint").hidden = true;
