@@ -155,6 +155,14 @@ def _filename(info: dict) -> str:
 
 def download(video_id: str, folder: Path, progress) -> Path:
     """Download the best audio of a video into `folder`. `progress(fraction)` is called as it goes."""
+    ready_file = os.environ.get("YTDLP_PROXY_READY_FILE")
+    if os.environ.get("YTDLP_PROXY") and ready_file:
+        deadline = time.monotonic() + 65  # The entrypoint gives Tailscale 60 seconds to connect.
+        while not Path(ready_file).exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The home download connection is unavailable. Please try again in a minute.")
+            time.sleep(1)
+
     def hook(d):
         media.check_size(d.get("downloaded_bytes") or 0)
         if d["status"] == "downloading":

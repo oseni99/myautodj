@@ -364,7 +364,7 @@ for _p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime):
 
 
 # ---------- songs ----------
-_import_lock = threading.Lock()  # two imports of the same song would both create its folder
+_import_lock = threading.RLock()  # download cancellation and import share one critical section
 
 
 def _add_to(user: str | None, tid: str) -> None:
@@ -408,6 +408,10 @@ def _import(body: bytes, filename: str, user: str | None = None, jam: str | None
         else:
             _add_to(user, tid)
         if _meta_path(tid).exists():
+            meta = _read_meta(tid)
+            if extra.get("youtube_id"):
+                extra["youtube_ids"] = list(dict.fromkeys([video for video in
+                    [*meta.get("youtube_ids", [meta.get("youtube_id")]), extra["youtube_id"]] if video]))
             _update(tid, **extra)
             if _read_meta(tid)["status"] == "error":
                 _advance(tid, "queued")
@@ -437,6 +441,7 @@ def delete_track(tid: str, request: Request):
         if not _meta_path(tid).exists() or (user and tid not in _users[user]["songs"]):
             raise HTTPException(404)
         meta = _read_meta(tid)
+        _cancel_downloads(user=user, videos=meta.get("youtube_ids", [meta.get("youtube_id")]), jam="")
         preparing = meta["status"] not in ("ready", "error")  # the worker is still writing to its folder
         if preparing and not user:  # sign-in off, the song would stay listed until it's ready
             raise HTTPException(409, "Still being prepared. Try again once it's ready.")
@@ -542,25 +547,102 @@ def list_tracks(request: Request):
 downloads: dict[tuple[str | None, str, str], dict] = {}  # (person, video id, jam or "") -> progress
 _downloads_lock = threading.Lock()
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
+DOWNLOADS = DATA / "downloads.json"
+storage.ensure(DOWNLOADS)
+_pending_downloads = json.loads(DOWNLOADS.read_text()) if DOWNLOADS.exists() else {}
+
+
+def _queue_download(user: str | None, req: "DownloadRequest") -> dict:
+    at = (user, req.id, req.jam)
+    with _downloads_lock:
+        if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
+            return downloads[at]
+        _pending_downloads[json.dumps(at)] = {"user": user, "id": req.id, "title": req.title, "jam": req.jam}
+        _save_state(DOWNLOADS, _pending_downloads)
+        state = downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0,
+                                 "jam": req.jam, "timeline": [["asked", round(time.time(), 1)]]}
+    _wake("analyse", "split_and_finish")
+    _downloader.submit(_download, *at, state)
+    return state
+
+
+def _retire_download(at: tuple, state: dict) -> None:
+    with _downloads_lock:
+        key = json.dumps(at)
+        if downloads.get(at) is state and key in _pending_downloads:
+            del _pending_downloads[key]
+            _save_state(DOWNLOADS, _pending_downloads)
+
+
+def _cancel_downloads(*, user: str | None = None, videos: list, jam: str) -> None:
+    if not any(videos):
+        return
+    with _downloads_lock:
+        keys = [key for key, job in _pending_downloads.items()
+                if job["id"] in videos and job["jam"] == jam and (jam or job["user"] == user)]
+        for key in keys:
+            del _pending_downloads[key]
+        if keys:
+            _save_state(DOWNLOADS, _pending_downloads)
+            for key in keys:
+                state = downloads.get(tuple(json.loads(key)))
+                if state:
+                    state.update(status="error", error="Download cancelled.", cancelled=True)
+
+
+def _resume_downloads() -> None:
+    for key, job in list(_pending_downloads.items()):
+        user, jam = job["user"], job["jam"]
+        valid_user = user is None and not KEY or user in _users
+        destination = _jams.get(jam)
+        valid_jam = not jam or (destination and time.time() - destination["last_added"] <= JAM_IDLE
+                               and user in [destination["host"], *destination["guests"]])
+        if not valid_user or not valid_jam:
+            with _downloads_lock:
+                _pending_downloads.pop(key, None)
+                _save_state(DOWNLOADS, _pending_downloads)
+            continue
+        _queue_download(user, DownloadRequest(**job))
 
 
 def _from_video(vid: str) -> dict | None:
     """A song already downloaded from this YouTube video (by anyone), unless it failed."""
     for p in DATA.glob("*/meta.json"):
         meta = json.loads(p.read_text())
-        if meta.get("youtube_id") == vid and meta["status"] != "error":
+        if vid in meta.get("youtube_ids", [meta.get("youtube_id")]) and meta["status"] != "error":
             _check_pending_delete(meta["id"])
             return meta
     return None
 
 
-def _download(user: str | None, vid: str, jam: str = "") -> None:
-    state = downloads[(user, vid, jam)]
+def _download(user: str | None, vid: str, jam: str = "", state: dict | None = None) -> None:
+    state = state if state is not None else downloads[(user, vid, jam)]
+    if downloads.get((user, vid, jam)) is not state:
+        return
+    try:
+        _download_song(user, vid, jam, state)
+    finally:
+        if state.get("cancelled"):
+            state.update(status="error", error="Download cancelled.")
+        if state["status"] in ("done", "error"):
+            try:
+                _retire_download((user, vid, jam), state)
+            except Exception as error:
+                print(f"Download completion could not be saved; cleanup will retry: {error}", flush=True)
+
+
+def _download_song(user: str | None, vid: str, jam: str, state: dict) -> None:
     def mark(step):
         state["timeline"].append([step, round(time.time(), 1)])
     mark("started")  # after "asked": the wait for a free download slot
     try:
         with _import_lock:  # the lock a delete takes too, so the song can't vanish between the check and the add
+            if state.get("cancelled"):
+                return
+            if jam:
+                live = _live_jam(jam)
+                if not live or user not in [live["host"], *live["guests"]]:
+                    raise ValueError("This jam has ended.")
             known = _from_video(vid)
             if known:  # someone already has it: no second download, and its stems and analysis are reused
                 if jam:
@@ -586,8 +668,11 @@ def _download(user: str | None, vid: str, jam: str = "") -> None:
             mark("saving")
             # Label uploads are titled without the artist; the saved file name has it.
             genre_lookup = found.result() or genre.find(str(path), path.name)
-            meta = _import(path.read_bytes(), path.name, user, jam, youtube_id=vid, genre_lookup=genre_lookup,
-                           source_url=f"https://www.youtube.com/watch?v={vid}", download_timeline=state["timeline"])
+            with _import_lock:
+                if state.get("cancelled"):
+                    return
+                meta = _import(path.read_bytes(), path.name, user, jam, youtube_id=vid, genre_lookup=genre_lookup,
+                               source_url=f"https://www.youtube.com/watch?v={vid}", download_timeline=state["timeline"])
             state.update(status="done", track_id=meta["id"], file=path.name)
     except Exception as e:  # shown next to the search result
         state.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
@@ -632,15 +717,10 @@ class DownloadRequest(BaseModel):
 def youtube_download(req: DownloadRequest, request: Request):
     if req.jam:
         _member(req.jam, request)
-    at = (request.state.user, req.id, req.jam)
-    with _downloads_lock:
-        if downloads.get(at, {}).get("status") in ("queued", "finding", "downloading", "saving"):
-            return downloads[at]
-        state = downloads[at] = {"id": req.id, "title": req.title, "status": "queued", "progress": 0.0, "jam": req.jam,
-                                 "timeline": [["asked", round(time.time(), 1)]]}
-    _wake("analyse", "split_and_finish")  # they start while the song downloads
-    _downloader.submit(_download, *at)
-    return state
+    try:
+        return _queue_download(request.state.user, req)
+    except Exception as error:
+        raise HTTPException(503, "Couldn't save the download request. Please retry.") from error
 
 
 @app.get("/api/youtube/downloads")
@@ -699,6 +779,12 @@ def _cleanup_worker() -> None:
     while True:
         time.sleep(5)
         _cleanup_pending()
+        for at, state in list(downloads.items()):
+            if state["status"] in ("done", "error"):
+                try:
+                    _retire_download(at, state)
+                except Exception as error:
+                    print(f"Download cleanup will retry: {error}", flush=True)
 
 
 def _end_jam(code: str, *, if_idle: bool = False) -> None:
@@ -844,13 +930,15 @@ def take_out_of_jam(code: str, tid: str, request: Request):
     """The host takes a song out of the jam, for everyone. It's kept aside until the jam ends, so Undo
     can put it back (and its files stay, even if nobody else has the song)."""
     _hosted(code, request)
-    with _jams_lock:
+    with _import_lock, _jams_lock:
         jam = _jams.get(code)
         if not jam:  # ended since the check above
             raise HTTPException(404, "This jam has ended.")
         out = [s for s in jam["songs"] if s["id"] == tid]
         if not out:
             raise HTTPException(404)
+        meta = _read_meta(tid)
+        _cancel_downloads(videos=meta.get("youtube_ids", [meta.get("youtube_id")]), jam=code)
         jam["songs"] = [s for s in jam["songs"] if s["id"] != tid]
         jam["removed"] = jam.get("removed", []) + out
         _save_jams()
@@ -1126,4 +1214,5 @@ def bench(request: Request):
     return _page("bench.html")
 
 
+_resume_downloads()
 threading.Thread(target=_cleanup_worker, daemon=True).start()

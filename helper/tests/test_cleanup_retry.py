@@ -83,6 +83,7 @@ def test_cleanup_worker_retries_while_no_songs_arrive(cleanup):
     worker = FunctionType(s._cleanup_worker.__code__, {
         'time': SimpleNamespace(sleep=lambda seconds: next(ticks)),
         '_cleanup_pending': lambda: attempts.append('retry'),
+        'downloads': {},
     })
     with pytest.raises(StopIteration):
         worker()

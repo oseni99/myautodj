@@ -23,7 +23,7 @@ function searchBox() {
       if (options?.method === 'POST') {
         const body = JSON.parse(options.body), s = { ...body, status: 'queued' };
         downloads.set(body.jam, s);
-        return { json: async () => structuredClone(s) };
+        return { ok: true, json: async () => structuredClone(s) };
       }
       if (url.startsWith('/api/youtube/downloads')) {
         const jam = new URL(url, 'https://test').searchParams.get('jam');
@@ -56,4 +56,24 @@ test('library and jam downloads of one video keep separate progress and both des
   box.world.window.jamCode = '';
   await box.search();
   assert.match(box.html(), /data-add="video"/);
+});
+
+test('a download request rejected by storage keeps an actionable Retry button', async () => {
+  const box = searchBox();
+  await box.search();
+  box.world.accountFetch = async () => ({ ok: false, json: async () => ({ detail: "Couldn't save the download request. Please retry." }) });
+  await box.add();
+  assert.match(box.html(), /Retry/);
+  assert.match(box.html(), /Couldn't save/);
+  await box.tick();
+  assert.deepEqual(box.polls, [], 'a rejected request must not become unrecognized pending state');
+});
+
+test('connection startup errors ask for retry without claiming the video was removed', () => {
+  const world = {};
+  vm.createContext(world);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'names.js'), 'utf8'), world);
+  const message = vm.runInContext('plainError("The home download connection is unavailable.")', world);
+  assert.match(message, /Try again/);
+  assert.doesNotMatch(message, /no longer on YouTube/);
 });

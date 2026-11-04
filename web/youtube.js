@@ -71,10 +71,15 @@
 
   async function add(id) {
     const r = results.find(x => x.id === id), jam = window.jamCode ?? "";
-    state[key(id, jam)] = await (await accountFetch("/api/youtube/download", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, title: r?.title ?? "", jam }),
-    })).json();
+    try {
+      const response = await accountFetch("/api/youtube/download", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, title: r?.title ?? "", jam }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail ?? "Couldn't add this song. Try again.");
+      state[key(id, jam)] = body;
+    } catch (error) { state[key(id, jam)] = { id, jam, status: "error", error: error.message }; }
     render();
   }
 

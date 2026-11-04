@@ -14,5 +14,6 @@ const hostName = host => `${host[0].toUpperCase()}${host.slice(1)}`;
 const jamName = host => `${hostName(host)}'s jam`;
 
 // A download error from the server, as the person reads it.
-const plainError = e => /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "Couldn't download it. The video is no longer on YouTube."
+const plainError = e => /download connection/i.test(e ?? "") ? "The download connection isn't ready. Try again in a minute."
+  : /not available|unavailable|removed|private|not exist/i.test(e ?? "") ? "Couldn't download it. The video is no longer on YouTube."
   : /bot|sign in/i.test(e ?? "") ? "YouTube blocked the download. Try again in a minute." : "Couldn't download it. Try again, or find another version.";

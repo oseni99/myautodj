@@ -40,8 +40,7 @@ app = modal.App("mydj-web", image=image, secrets=[
 
 
 # The song queues and the download list live in memory, so there must be one container.
-# shortcut: a container that scales down mid-import loses its queued downloads (songs already
-# imported resume at startup); move the queues into the bucket if imports outgrow 20 idle minutes.
+# Pending downloads are saved in R2 before acknowledgement and resumed at startup.
 @app.function(cpu=1, memory=2048, max_containers=1, scaledown_window=20 * 60, timeout=600)
 @modal.concurrent(max_inputs=100)
 @modal.asgi_app()
