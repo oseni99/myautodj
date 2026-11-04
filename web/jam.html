@@ -43,12 +43,12 @@
     <h2 class="section-title">Add songs</h2>
     <form class="find" id="find" role="search">
       <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>
-      <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new ones on YouTube">
+      <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new music">
     </form>
     <p class="hint">Add any songs you like. mydj fits everyone's songs into the set, so nobody's always go first.</p>
 
     <div id="ytBox" hidden>
-      <h2 class="section-title" id="ytTitle">On YouTube</h2>
+      <h2 class="section-title" id="ytTitle">Songs</h2>
       <div id="ytAll"></div>
       <ul class="list" id="ytList"></ul>
     </div>
@@ -201,16 +201,16 @@ function drawLibrary() {
     const n = songName(t);
     return `<li class="item"><div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(n.artist || " ")}</span></div>
       ${added.has(t.id) ? '<button class="btn small" disabled>In the jam</button>' : `<button class="btn small" data-lib="${t.id}">Add</button>`}</li>`;
-  }).join("") || `<li class="hint">${library.length ? "None of your songs match. Search YouTube above instead." : "Songs in your mydj library show up here."}</li>`);
+  }).join("") || `<li class="hint">${library.length ? "None of your songs match. Search for music above instead." : "Songs in your mydj library show up here."}</li>`);
   $("findBox").hidden = !query() || yt.busy || (yt.q === query() && yt.results.length > 0);
-  $("findYt").textContent = isLink(query()) ? "Get these songs" : `Find "${query().length > 24 ? query().slice(0, 24) + "…" : query()}" on YouTube`;
+  $("findYt").textContent = isLink(query()) ? "Get these songs" : `Find "${query().length > 24 ? query().slice(0, 24) + "…" : query()}"`;
 }
 
 function drawYt() {
   const show = yt.q && yt.q === query() && (yt.busy || yt.results.length || yt.note);
   $("ytBox").hidden = !show;
   if (!show) return;
-  $("ytTitle").textContent = yt.busy && isLink(yt.q) ? "Reading the playlist…" : "On YouTube";
+  $("ytTitle").textContent = yt.busy && isLink(yt.q) ? "Reading the playlist…" : "Songs";
   const addable = yt.results.filter(r => !r.in_library && !added(r.id));
   draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
     + (isLink(yt.q) && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
@@ -238,7 +238,7 @@ async function findOnYouTube() {
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
     if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`
       + (n.capped ? ` ${n.source} shows at most ${n.found} songs, so a longer playlist was cut short.` : "");
-    if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
+    if (!search.results.length) search.note ||= "No songs found. Try other words.";
   } catch { search.note = "Couldn't reach mydj. Check your connection and try again."; }
   finally { if (yt === search) { search.busy = false; drawYt(); drawLibrary(); } }
 }

@@ -82,16 +82,17 @@ class Videos:
                             {"id": "lyrics00001", "title": "Davido - Risky (Lyrics)", "duration": 199}]}
 
 
-def test_youtube_music_songs_come_first_then_videos_without_repeats(monkeypatch):
+def test_youtube_music_songs_are_returned_without_searching_videos(monkeypatch):
     class Music:
         def search(self, query, filter, limit):
             assert filter == "songs"
+            assert limit == 10
             return [{"videoId": "song0000001", "title": "Risky", "duration_seconds": 270,
                      "artists": [{"name": "Davido"}, {"name": "Popcaan"}]}]
-    monkeypatch.setattr(youtube, "YoutubeDL", Videos)
+    monkeypatch.setattr(youtube, "YoutubeDL", lambda opts: pytest.fail("song search unnecessarily reached video search"))
     monkeypatch.setattr(youtube, "YTMusic", Music)
     results = youtube.search("Davido Risky")
-    assert [r["id"] for r in results] == ["song0000001", "video000001", "lyrics00001"], "the album song first, once"
+    assert [r["id"] for r in results] == ["song0000001"]
     assert results[0]["channel"] == "Davido, Popcaan" and results[0]["labels"][0].startswith("official audio")
 
 
@@ -126,12 +127,25 @@ def test_a_music_result_parsing_failure_leaves_the_video_search(monkeypatch):
     assert youtube.search("Davido Risky")[0]["id"] == "video000001"
 
 
-def test_a_failed_music_future_leaves_the_video_search(monkeypatch):
+def test_a_failed_music_helper_leaves_the_video_search(monkeypatch):
     def broken_songs(*args):
         raise RuntimeError("music worker failed")
     monkeypatch.setattr(youtube, "YoutubeDL", Videos)
     monkeypatch.setattr(youtube, "_songs", broken_songs)
     assert youtube.search("Davido Risky")[0]["id"] == "video000001"
+
+
+def test_empty_music_results_use_video_fallback(monkeypatch):
+    monkeypatch.setattr(youtube, "_songs", lambda *args: [])
+    monkeypatch.setattr(youtube, "YoutubeDL", Videos)
+    assert youtube.search("Unlisted freestyle")[0]["id"] == "video000001"
+
+
+def test_music_results_respect_the_requested_limit_without_video_filler(monkeypatch):
+    monkeypatch.setattr(youtube, "_songs", lambda *args: [
+        {"id": "song0000001", "score": 3}, {"id": "song0000002", "score": 2}])
+    monkeypatch.setattr(youtube, "YoutubeDL", lambda opts: pytest.fail("music search fell through to videos"))
+    assert youtube.search("Song", limit=1) == [{"id": "song0000001", "score": 3}]
 
 
 def test_both_search_sources_failing_raises(monkeypatch):
@@ -205,11 +219,11 @@ def test_download_asks_as_the_vision_pro_app_then_falls_back(monkeypatch, tmp_pa
     assert path.name == "Davido, Popcaan - Risky.opus" and path.read_bytes() == b"audio", "never the partial file"
 
 
-def test_another_song_by_the_artist_gives_way_to_a_matching_video(monkeypatch):
+def test_music_results_are_not_replaced_by_videos_when_the_title_rank_is_low(monkeypatch):
     class Music:
         def search(self, query, filter, limit):
             return [{"videoId": "otherSong01", "title": "FIA", "duration_seconds": 215, "artists": [{"name": "Davido"}]}]
     monkeypatch.setattr(youtube, "YoutubeDL", Videos)
     monkeypatch.setattr(youtube, "YTMusic", Music)
     ids = [r["id"] for r in youtube.search("Davido Risky")]
-    assert ids.index("video000001") < ids.index("otherSong01"), "a song without 'Risky' in its title ranks below the Risky video"
+    assert ids == ["otherSong01"]

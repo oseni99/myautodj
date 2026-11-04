@@ -55,7 +55,7 @@ def _rank(entry: dict, query: str) -> tuple[int, list[str]]:
 
 
 def search(query: str, limit: int = 10) -> list[dict]:
-    """Ranked search results, or every song of a pasted playlist/video link in its own order."""
+    """Search Music songs first, fall back to videos, or open a pasted link directly."""
     query = query.strip()
     link = query.lower().startswith("http")
     target = f"ytsearch{limit}:{query}"
@@ -80,10 +80,17 @@ def search(query: str, limit: int = 10) -> list[dict]:
             target = f"https://www.youtube.com/watch?v={video}"
         else:
             raise ValueError(message)
+    music_error = None
+    if not link:
+        try:
+            found = _songs(query, limit)
+            if found:
+                return sorted(found, key=lambda result: -result["score"])[:limit]
+        except Exception as error:
+            music_error = error
+            print(f"YouTube Music search failed, trying videos: {error!r}", flush=True)
     opts = {**_BASE, "skip_download": True, "extract_flat": "in_playlist", "playlistend": 200}
-    songs = None if link else _pool.submit(_songs, query, min(limit, 6))  # alongside the video search
     results = []
-    video_error = None
     try:
         with YoutubeDL(opts) as y:
             info = y.extract_info(target, download=False)
@@ -100,31 +107,15 @@ def search(query: str, limit: int = 10) -> list[dict]:
     except Exception as e:
         if link:
             raise
-        video_error = e
-        results = []
+        if music_error is not None:
+            raise music_error from e
         print(f"YouTube video search failed: {e!r}", flush=True)
-    if link:
-        return results
-    try:
-        found = songs.result()
-    except Exception as e:
-        if video_error is not None:
-            raise e from video_error
-        print(f"YouTube Music search failed, videos only: {e!r}", flush=True)
-        found = []
-    have = {r["id"] for r in found}
-    return sorted(found + [r for r in results if r["id"] not in have], key=lambda r: -r["score"])[:limit]
-
-
-_pool = ThreadPoolExecutor(4)
+        return []
+    return results if link else sorted(results, key=lambda result: -result["score"])[:limit]
 
 
 def _songs(query: str, limit: int) -> list[dict]:
-    """YouTube Music's song results: the label's own recordings, without the lyric videos,
-    reuploads and video cuts a YouTube search brings. Its top songs rank above videos. Its later
-    ones, and any whose title has none of the searched words besides the artist's name (often
-    just other songs by the artist), give way to videos, for what YouTube Music lacks (freestyles,
-    new uploads)."""
+    """YouTube Music's song results, ranked by title match and recording type."""
     found = YTMusic().search(query, filter="songs", limit=limit)[:limit]
     words = lambda text: set(re.findall(r"\w+", (text or "").lower()))
     results = []

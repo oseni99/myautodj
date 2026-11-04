@@ -86,12 +86,12 @@
     </button>
     <form class="find" id="find" role="search">
       <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>
-      <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new ones on YouTube">
+      <input type="search" id="q" enterkeyhint="search" autocomplete="off" placeholder="Search, or paste a playlist link" aria-label="Search your songs, or find new music">
       <button type="button" class="btn small" id="qClear" aria-label="Clear the search" hidden>Clear</button>
     </form>
     <p class="hint" id="libHint"></p>
     <div id="ytBox" hidden>
-      <h2 class="section-title" id="ytTitle">On YouTube</h2>
+      <h2 class="section-title" id="ytTitle">Songs</h2>
       <div id="ytAll"></div>
       <ul class="list" id="ytList"></ul>
     </div>
@@ -620,7 +620,7 @@ async function findOnYouTube() {
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
     if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`
       + (n.capped ? ` ${n.source} shows at most ${n.found} songs, so a longer playlist was cut short.` : "");
-    if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
+    if (!search.results.length) search.note ||= "No songs found. Try other words.";
   } catch { search.note = "Couldn't reach mydj. Check your connection and try again."; }
   finally { if (yt === search) { search.busy = false; drawLibrary(); } }
 }
@@ -699,7 +699,7 @@ function drawLibrary() {
   const showYt = yt.q && yt.q === q && yt.jam === (window.jamCode ?? "") && (yt.busy || yt.results.length || yt.note);
   $("ytBox").hidden = !showYt;
   if (showYt) {
-    $("ytTitle").textContent = yt.busy ? (yt.link ? "Reading the playlist…" : "Searching YouTube…") : yt.link && yt.results.length > 1 ? "From the playlist" : "On YouTube";
+    $("ytTitle").textContent = yt.busy ? (yt.link ? "Reading the playlist…" : "Searching music…") : yt.link && yt.results.length > 1 ? "From the playlist" : "Songs";
     const addable = yt.results.filter(r => !r.in_library && (!dl[dlKey(r.id)] || dl[dlKey(r.id)].status === "error"));
     draw($("ytAll"), (yt.note ? `<p class="sub" style="padding-bottom: 8px">${esc(yt.note)}</p>` : "")
       + (yt.link && addable.length > 1 ? `<button class="btn main" id="ytAddAll" style="margin-bottom: 8px">Add all ${addable.length}</button>` : ""));
@@ -763,7 +763,7 @@ function drawLibrary() {
   $("libFind").hidden = !(q && !yt.busy && !(yt.q === q && yt.results.length));
   $("libNone").hidden = !none;
   $("libNone").textContent = `None of your songs match "${q}".`;
-  $("libYt").textContent = link ? "Get these songs" : `Find "${q.length > 24 ? q.slice(0, 24) + "…" : q}" on YouTube`;
+  $("libYt").textContent = link ? "Get these songs" : `Find "${q.length > 24 ? q.slice(0, 24) + "…" : q}"`;
 }
 
 $("songs").onchange = e => {
