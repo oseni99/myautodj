@@ -618,7 +618,8 @@ async function findOnYouTube() {
     search.results = results;
     for (const result of search.results) if (!result.in_library && dl[dlKey(result.id)]?.status === "done") delete dl[dlKey(result.id)];
     const n = JSON.parse(r.headers.get("X-Import-Note") || "null");
-    if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`;
+    if (n) search.note = `${n.matched} of ${n.found} songs from '${n.playlist}' found on YouTube.`
+      + (n.capped ? ` ${n.source} shows at most ${n.found} songs, so a longer playlist was cut short.` : "");
     if (!search.results.length) search.note ||= "Nothing found on YouTube. Try other words.";
   } catch { search.note = "Couldn't reach mydj. Check your connection and try again."; }
   finally { if (yt === search) { search.busy = false; drawLibrary(); } }

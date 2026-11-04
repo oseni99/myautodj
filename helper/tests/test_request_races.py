@@ -1,7 +1,7 @@
 import threading
 from types import SimpleNamespace
 
-from test_users import server  # noqa: F401
+from test_users import deleted, server  # noqa: F401
 
 
 def test_song_added_after_expiry_check_keeps_its_jam(server, monkeypatch, tmp_path):
@@ -92,3 +92,19 @@ def test_simultaneous_duplicate_downloads_share_one_job(server, monkeypatch):
     assert not first.is_alive() and not second.is_alive() and not errors
     assert len(queued) == 1
     assert len(results) == 2 and results[0] is results[1]
+def test_search_skips_a_song_deleted_after_its_exists_check(server, deleted, monkeypatch):
+    from pathlib import Path
+    from test_users import sign_up
+    client, _ = sign_up(server, 'ann')
+    track = server._import(b'search deletion race', 'Song.mp3', 'ann')
+    target = server._meta_path(track['id'])
+    read = Path.read_text
+    def read_after_delete(path, *args, **kwargs):
+        if path == target:
+            raise FileNotFoundError('deleted after exists check')
+        return read(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read_after_delete)
+    monkeypatch.setattr(server.youtube, 'search', lambda query: [{'id': 'abcdefghijk'}])
+    response = client.get('/api/youtube/search?q=song')
+    assert response.status_code == 200
+    assert response.json() == [{'id': 'abcdefghijk', 'in_library': False}]

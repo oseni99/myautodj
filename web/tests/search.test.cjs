@@ -30,6 +30,20 @@ function searchPage(file) {
 }
 const response = title => ({ ok: true, json: async () => [{ id: title, title, labels: [] }], headers: { get: () => null } });
 
+for (const file of ['index.html', 'jam.html']) {
+  for (const capped of [true, false]) {
+    test(`${file} ${capped ? 'warns about' : 'does not invent'} a truncated playlist`, async () => {
+      const p = searchPage(file), loading = p.search('playlist');
+      p.pending[0].resolve({ ...response('song'), headers: { get: () => JSON.stringify({
+        source: 'Spotify', playlist: 'My songs', matched: 100, found: 100, capped,
+      }) } });
+      await loading;
+      assert.equal(/cut short/.test(p.world.yt.note), capped);
+      if (capped) assert.match(p.world.yt.note, /at most 100 songs/);
+    });
+  }
+}
+
 for (const file of ['index.html', 'jam.html', 'youtube.js']) {
   for (const outcome of ['success', 'http error', 'network error']) {
     test(`${file} ignores an older search ${outcome} after the newer search finishes`, async () => {

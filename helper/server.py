@@ -411,15 +411,17 @@ def _import(body: bytes, filename: str, user: str | None = None, jam: str | None
             _update(tid, **extra)
             if _read_meta(tid)["status"] == "error":
                 _advance(tid, "queued")
+            storage.put(_meta_path(tid))
             return _read_meta(tid)
         folder = DATA / tid
         folder.mkdir(exist_ok=True)
         name = "original" + Path(filename).suffix.lower()
         (folder / name).write_bytes(body)
-        storage.put_later(folder / name)
+        storage.put(folder / name)
         _write_meta(tid, {"id": tid, "title": filename, "file": name, "url": f"/data/{tid}/{name}",
                           "status": "queued", **extra})
         _advance(tid, "queued")
+        storage.put(_meta_path(tid))
         return _read_meta(tid)
 
 
@@ -596,7 +598,12 @@ def youtube_search(q: str, response: Response, request: Request, jam: str = ""):
     """`in_library` means already on your list, or with a jam's code, already in that jam."""
     songs = ([_meta_path(s["id"]) for s in _member(jam, request)["songs"]] if jam
              else _mine(request.state.user))
-    have = {json.loads(p.read_text()).get("youtube_id") for p in songs if p.exists()}
+    have = set()
+    for path in songs:
+        try:
+            have.add(json.loads(path.read_text()).get("youtube_id"))
+        except FileNotFoundError:
+            pass
     service = next((m for m in (spotify, applemusic) if m.playlist_id(q)), None)
     if service:
         try:

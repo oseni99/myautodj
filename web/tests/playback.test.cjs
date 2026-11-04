@@ -84,6 +84,27 @@ function player(songs, { loading = false, beats = false } = {}) {
   return { world, ctx, element, sources, nodes, release, tick: ms => intervals.filter(i => i.ms === ms).forEach(i => i.fn()) };
 }
 
+test('a failed next-song preload is retried after the connection recovers', async () => {
+  const p = player([song('a'), song('b')]), fetch = p.world.fetch;
+  let attempts = 0, online = false;
+  p.world.fetch = async (url, options) => {
+    if (url === '/data/b/drums.flac') { attempts++; if (!online) throw new Error('temporary outage'); }
+    return fetch(url, options);
+  };
+  p.element('mixPlay').onclick();
+  await settle();
+  const before = attempts;
+  assert(before > 0);
+  online = true;
+  const st = p.world.mixState();
+  p.ctx.currentTime = st.timeAt(st.current, st.current.s.end) + 0.01;
+  p.tick(50);
+  await settle();
+  assert(attempts > before);
+  assert.equal(p.world.mixState().current?.t.id, 'b');
+  assert.equal(p.world.mixState().running, true);
+});
+
 test('a song becoming ready during first load joins the playing plan', async () => {
   const a = song('a'), b = song('b'), p = player([a], { loading: true });
   p.element('mixPlay').onclick();

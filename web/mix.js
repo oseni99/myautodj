@@ -194,9 +194,13 @@
   }
   const originalClip = t => decodeClip(t.stems, [[0, 0], [t.stem_seconds, t.stem_seconds]]);
   function loadClip(s) {
-    if (!cache.has(clipKey(s))) cache.set(clipKey(s), rides(s)
-      ? requestRender(s).then(({ stems, map }) => decodeClip(stems, map)) : originalClip(s.t));
-    return cache.get(clipKey(s));
+    const key = clipKey(s);
+    if (!cache.has(key)) {
+      const loading = (rides(s) ? requestRender(s).then(({ stems, map }) => decodeClip(stems, map)) : originalClip(s.t))
+        .catch(error => { if (cache.get(key) === loading) cache.delete(key); throw error; });
+      cache.set(key, loading);
+    }
+    return cache.get(key);
   }
 
   // ---------- decks ----------
@@ -500,7 +504,7 @@
     if (!running || A !== current) return;
     if (plan[currentIdx + 1] !== Bs) return scheduleNext(); // the set was replanned meanwhile
     if (ctx.currentTime >= timeAt(A, A.s.exit)) return endOfSet(A);
-    if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]); // start rendering the one after
+    if (plan[currentIdx + 2]) loadClip(plan[currentIdx + 2]).catch(() => {}); // start rendering the one after
     next = planMix(A, Bs, clip, drums);
     decks.push(next.B);
     at(next.end + 0.1, () => {
@@ -520,7 +524,7 @@
     // Stems stop at 4:30, so a long song fades out instead of cutting.
     if (d.t.analysis.duration > d.t.stem_seconds) STEMS.forEach(st => fade(d, st, end - 8 * bar(d.t), end, 0));
     cancel(lateTimer);
-    if (plan[currentIdx + 1]) loadClip(plan[currentIdx + 1]);
+    if (plan[currentIdx + 1]) loadClip(plan[currentIdx + 1]).catch(() => {});
     lateTimer = at(end, () => {
       if (!running || current !== d) return;
       if (plan[currentIdx + 1]) return startMix(currentIdx + 1);
