@@ -1,0 +1,14 @@
+{
+  "name": "mydj",
+  "main": "../worker-proxy.js",
+  "compatibility_date": "2026-11-03",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "assets": {"directory": "./public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
+  "d1_databases": [{"binding": "DB", "database_name": "mydj-auth", "database_id": "d5818295-c343-4ef1-a33d-5f131f81a051"}],
+  "ratelimits": [
+    {"name": "AUTH_LIMITER", "namespace_id": "73110311", "simple": {"limit": 10, "period": 60}},
+    {"name": "WAKE_LIMITER", "namespace_id": "73110312", "simple": {"limit": 2, "period": 60}}
+  ],
+  "vars": {"MODAL_ORIGIN": "https://oseni99--mydj-web-web.us-east.modal.run", "MYDJ_ADMINS": "exampleadmin", "SIGNUPS_ENABLED": "true"}
+}

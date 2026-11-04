@@ -18,6 +18,8 @@ function library({ deletionFails = false } = {}) {
       ? { ok: !deletionFails, status: deletionFails ? 500 : 200, json: async () => ({}) }
       : { ok: true, json: async () => [{ id: 'video', in_library: false }], headers: { get: () => null } },
   };
+  world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
@@ -57,7 +59,7 @@ for (const jam of ['', 'shared']) {
     l.world.window.jamCode = jam;
     l.run('dl[dlKey("video")] = { status: "queued", jam: window.jamCode ?? "" };');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-    l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
+    l.run(html.slice(html.indexOf('async function refresh()'), html.indexOf('const gatedControls =')));
     await l.world.refresh();
     assert.deepEqual(urls, [`/api/youtube/downloads?jam=${jam}`]);
     assert.equal(l.run('dl[dlKey("video")].status'), 'done');
@@ -81,7 +83,7 @@ test('switching into a jam keeps library progress separate and polls both destin
   assert.match(l.run('ytButton(yt.results[0])'), /data-add="video"/);
   await l.run('addFromYouTube(yt.results)');
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
+  l.run(html.slice(html.indexOf('async function refresh()'), html.indexOf('const gatedControls =')));
   await l.world.refresh();
   assert.deepEqual(urls, ['/api/youtube/downloads?jam=', '/api/youtube/downloads?jam=shared']);
   assert.equal(l.run('dl[dlKey("video", "")].status'), 'done');
@@ -120,7 +122,7 @@ function recovery() {
     post: async (_, body) => { posts.push(body); return { ok: true, json: async () => ({ ...body, status: 'queued' }) }; },
   });
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  l.run(html.slice(html.indexOf('async function refresh()'), html.lastIndexOf('refresh();')));
+  l.run(html.slice(html.indexOf('async function refresh()'), html.indexOf('const gatedControls =')));
   return { ...l, posts };
 }
 
@@ -203,6 +205,8 @@ function shelf() {
     swipeRow: (list, id, edit, back, row) => row, setTimeout() {}, Date,
     draw: (e, html) => { drawn[e.id] = html; }, esc: x => String(x), plainError: x => x,
   };
+  world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
@@ -290,4 +294,31 @@ test('a dropped connection on Delete brings a swiped row back in both lists', as
   assert.equal(l.element('onWay').dataset.html, '', 'and so does On their way');
   assert.match(said.at(-1), /Couldn't reach mydj/);
   assert.equal(l.run('incoming.length'), 1, 'nothing was forgotten: the song was never deleted');
+});
+
+test('account switch between the library response and saved queue retry cannot submit the queue as the new user', async () => {
+  const l = recovery(), accepted = [], attempted = [], navigation = [];
+  Object.assign(l.world, {
+    me: 'ann', identityVerified: true,
+    location: { reload: () => navigation.push('reload') },
+    libraryStatus: state => { l.world.libraryState = state; },
+    fetch: async (url, options) => {
+      if (options?.method === 'POST') {
+        attempted.push(options);
+        if (options.headers['X-Mydj-Account'] !== 'bob')
+          return { ok: false, status: 409, headers: { get: () => 'bob' }, json: async () => ({ detail: 'Account changed' }) };
+        accepted.push(JSON.parse(options.body));
+      }
+      return { ok: true, headers: { get: () => null }, json: async () => [] };
+    },
+  });
+  const shared = fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8');
+  l.run(shared.slice(shared.indexOf('async function accountFetch('), shared.indexOf('async function boundedFetch(')));
+  l.world.post = (url, body) => l.world.accountFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await l.world.refresh();
+  assert.equal(attempted.length, 1);
+  assert.equal(attempted[0].headers['X-Mydj-Account'], 'ann');
+  assert.deepEqual(accepted, []);
+  assert.deepEqual(navigation, ['reload']);
+  assert.equal(l.run('incoming.length'), 1);
 });

@@ -48,7 +48,16 @@
 <script>
 const $ = id => document.getElementById(id);
 const next = new URLSearchParams(location.search).get("next") ?? "";
-let signingUp = false;
+let signingUp = false, woke = false;
+function wake() {
+  if (woke) return;
+  woke = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  fetch("/api/wake", { method: "POST", signal: controller.signal }).catch(() => {}).finally(() => clearTimeout(timeout));
+}
+for (const event of ["pointerdown", "keydown", "input", "focusin"])
+  $("form").addEventListener(event, wake, { once: true });
 const say = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "sub err" : "sub"; };
 function mode(up) {
   signingUp = up;
@@ -67,6 +76,7 @@ for (const f of document.querySelectorAll(".field")) f.oninput = () => f.classLi
 $("switch").onclick = () => mode(!signingUp);
 $("form").onsubmit = async e => {
   e.preventDefault();
+  wake();
   const body = { name: $("name").value, password: $("password").value, invite: $("invite").value, next };
   // Every empty field gets a red ring, and the message says what to fill in.
   const fields = signingUp ? ["name", "password", "invite"] : ["name", "password"];
@@ -77,20 +87,22 @@ $("form").onsubmit = async e => {
   $("go").disabled = true; $("switch").hidden = true;
   $("go").textContent = signingUp ? "Creating account" : "Signing in";
   say(signingUp ? "Creating your account…" : "Signing in…");
-  // After 20 idle minutes the app sleeps, and waking it takes up to about 30 seconds.
-  const slow = setTimeout(() => say("Waking the app up. The first visit after a while takes up to 30 seconds…"), 3000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const feedback = setTimeout(() => say(signingUp ? "Still creating your account…" : "Still signing in…"), 3000);
   try {
     const r = await fetch(signingUp ? "/api/signup" : "/api/login",
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
     if (r.ok) return location.replace((await r.json()).next);  // the server only allows / or a jam
+    if (![400, 401, 403, 409].includes(r.status)) throw new Error("Sign-in service unavailable");
     const detail = (await r.json().catch(() => ({}))).detail;
     // the field to fix: a 400 is about the username or the password, and its message says which
     $(r.status === 403 ? "invite" : r.status === 409 || /^usernames/i.test(detail ?? "") ? "name" : "password").classList.add("missing");
     say(typeof detail === "string" ? detail : "Fill in every field.", true);
   } catch {
-    say("Couldn't reach mydj. Check your connection and try again.", true);
+    say("Couldn't sign in right now. Please try again.", true);
   } finally {
-    clearTimeout(slow);
+    clearTimeout(timeout); clearTimeout(feedback);
     $("go").disabled = false; $("switch").hidden = false;
     $("go").textContent = signingUp ? "Create account" : "Sign in";
   }

@@ -36,6 +36,7 @@
 </head>
 <body>
 <h1>Auto-DJ test bench</h1>
+<p id="libraryStatus" role="status">Loading your library… <button id="libraryRetry" hidden>Retry</button></p>
 <p id="who" class="muted" hidden></p>
 
 <div id="drop">Drop songs here, or <input type="file" id="pick" multiple accept="audio/*"></div>
@@ -112,17 +113,21 @@
 let sel = null;
 
 // Signed in only on the cloud; locally there's one shared library and no name.
-fetch(API + "/api/me").then(r => r.json()).then(({ name }) => {
+window.showIdentity = ({ name }) => {
   if (!name) return;
   const who = document.getElementById("who");
   who.innerHTML = `Signed in as ${esc(name)} · <a href="/">Back to the app</a> · <a href="#">Log out</a>`;
   who.hidden = false;
   who.querySelector("a[href='#']").onclick = async e => {
     e.preventDefault();
-    await fetch(API + "/api/logout", { method: "POST" });
-    location.replace("/login");
+    try {
+      const response = await fetch(API + "/api/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      location.replace("/login");
+    } catch { alert("Couldn't sign out. Try again."); }
   };
-});
+};
+identityReady.then(window.showIdentity).catch(() => {});
 
 // ---------- upload & list ----------
 const drop = document.getElementById("drop");
@@ -132,9 +137,10 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload([
 document.getElementById("pick").onchange = e => upload([...e.target.files]);
 
 async function upload(files) {
+  if (libraryState !== "ready") return;
   for (const f of files.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(f.name))) {
     const fd = new FormData(); fd.append("file", f);
-    await fetch(API + "/api/tracks", { method: "POST", body: fd });
+    await accountFetch(API + "/api/tracks", { method: "POST", body: fd });
     refresh();
   }
 }
@@ -172,14 +178,14 @@ async function refresh() {
       if (st?.running && (st.current?.t.id === t.id || st.next?.B.t.id === t.id))
         return alert("This song is playing or lined up next in the mix. Stop the mix first.");
       if (!confirm(`Move "${t.title}" to the Trash?\n\nIts stems and analysis are deleted too (rebuilt if you add it again).`)) return;
-      const r = await fetch(`/api/tracks/${t.id}`, { method: "DELETE" });
+      const r = await accountFetch(`/api/tracks/${t.id}`, { method: "DELETE" });
       if (!r.ok && r.status !== 404) alert((await r.json()).detail ?? "Couldn't delete it.");  // 404: already gone
       refresh();
     };
     const gs = tr.querySelector("select.genre");
     if (gs) gs.onclick = e => e.stopPropagation();
     if (gs) gs.onchange = async e => {
-      await fetch(`/api/tracks/${t.id}/genre`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ genre: gs.value }) });
+      await accountFetch(`/api/tracks/${t.id}/genre`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ genre: gs.value }) });
       refresh();
     };
     rows.appendChild(tr);
@@ -189,14 +195,15 @@ async function refresh() {
 }
 
 async function showPreparing() {
+  if (libraryState !== "ready") return;
   const box = document.getElementById("preparing");
   box.hidden = !incoming.length;
   if (!incoming.length) return;
-  const dl = Object.fromEntries((await (await fetch(API + "/api/youtube/downloads")).json()).map(s => [s.id, s]));
+  const dl = Object.fromEntries((await (await accountFetch(API + "/api/youtube/downloads")).json()).map(s => [s.id, s]));
   box.innerHTML = `<h3>Still preparing (${incoming.length})</h3><ul>` + incoming.map(i => {
     const t = tracks.find(t => t.youtube_id === i.id), s = dl[i.id];
     // The helper forgets downloads when it restarts; it ignores repeats still in flight.
-    if (!t && !s) fetch(API + "/api/youtube/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(i) });
+    if (!t && !s) accountFetch(API + "/api/youtube/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(i) });
     const status = t ? t.status + (t.error ? ": " + t.error : "")
       : !s ? "queued"
       : s.status === "error" ? "error: " + s.error
@@ -219,11 +226,11 @@ function showJam() {
   const g = jam.guests.length;
   el("jamInfo").textContent = `${g} ${g === 1 ? "guest" : "guests"} · ${jam.tracks.length} songs. The set is the jam's songs; your ticks come back when it ends.`;
 }
-document.querySelector("#jamStart button").onclick = async () => { await fetch(API + "/api/jams", { method: "POST" }); refresh(); };
+document.querySelector("#jamStart button").onclick = async () => { await accountFetch(API + "/api/jams", { method: "POST" }); refresh(); };
 document.getElementById("jamEnd").onclick = async () => {
   if (window.mixState?.().running) return alert("Stop the mix first.");
   if (!confirm("End the jam?\n\nSongs added only for it are deleted; songs from anyone's library stay.")) return;
-  await fetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
+  await accountFetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
   document.getElementById("jamCode").textContent = "";
   refresh();
 };
@@ -236,6 +243,7 @@ let buffers = {}, gains = {}, sources = [], startedAt = 0, offset = 0, playing =
 let useStems = true, stemOn = { drums: true, bass: true, other: true, vocals: true }, clickOn = false, clickTimer = null;
 
 async function open(t) {
+  if (libraryState !== "ready") return;
   stop(); sel = t; offset = 0; refresh();
   document.getElementById("player").hidden = false;
   document.getElementById("ptitle").textContent = `Loading ${t.title}…`;
@@ -260,6 +268,7 @@ function applyGains() {
 }
 
 function play() {
+  if (libraryState !== "ready") return;
   if (!buffers.original) return;
   sources = [];
   const at = ctx.currentTime + 0.05;
@@ -345,5 +354,23 @@ document.getElementById("click").onclick = e => {
 <script src="/web/mix.js"></script>
 <script src="/web/beats.js"></script>
 <script src="/web/youtube.js"></script>
+<script>
+window.drawLibraryStatus = state => {
+  const status = document.getElementById("libraryStatus");
+  status.hidden = state === "ready";
+  status.firstChild.textContent = state === "failed" ? "Couldn't load your library. " : "Loading your library… ";
+  document.getElementById("libraryRetry").hidden = state !== "failed";
+  for (const el of document.querySelectorAll("#drop, #mix, #jamBox, #player, #ytForm, #ytResults")) el.inert = state !== "ready";
+};
+document.getElementById("libraryRetry").onclick = retryLibrary;
+for (const el of document.querySelectorAll("button, input, select, form")) {
+  if (el.id === "libraryRetry") continue;
+  for (const event of ["onclick", "onchange", "onsubmit"]) if (el[event]) {
+    const action = el[event];
+    el[event] = function(e) { if (libraryState === "ready") return action.call(this, e); e?.preventDefault(); };
+  }
+}
+window.drawLibraryStatus(libraryState);
+</script>
 </body>
 </html>

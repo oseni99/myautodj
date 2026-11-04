@@ -7,3 +7,5 @@ import tempfile
 os.environ["R2_BUCKET"] = ""
 os.environ["MYDJ_DATA"] = tempfile.mkdtemp(prefix="mydj-tests-")
 os.environ.pop("MYDJ_KEY", None)
+
+os.environ.pop("MYDJ_EDGE_AUTH", None)

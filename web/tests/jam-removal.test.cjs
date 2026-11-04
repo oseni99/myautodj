@@ -20,6 +20,8 @@ function removal({ remove = 'accepted', undo = 'accepted', refreshFails = false 
     refresh: async () => { refreshed++; if (refreshFails) throw new Error('refresh offline'); },
     drawSet: () => drawn++,
   };
+  world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('function takeOut('), html.indexOf('// ---------- library ----------')), world);

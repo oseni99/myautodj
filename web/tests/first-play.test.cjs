@@ -40,6 +40,8 @@ function page({ incoming = [], tracks = [], running = false, jam = false } = {})
   };
   element('mixStop').onclick = () => { state.running = false; state.current = null; };
   element('mixPlay').onclick = () => { state.running = true; };
+  world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const run = code => vm.runInContext(code, world);
   run(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')));
@@ -251,3 +253,18 @@ test('during a mix, a waiting song says it joins the set, with no button', async
   assert.match(p.element('onWay').innerHTML, /Joins the set when it can play/);
   assert.doesNotMatch(p.element('onWay').innerHTML, /data-first-play/);
 });
+
+for (const state of ['loading', 'failed']) {
+  test(`library ${state} ignores Add and first-song playback requests`, async () => {
+    const p = page();
+    let requests = 0;
+    p.world.post = async () => { requests++; return { ok: true }; };
+    p.world.libraryState = state;
+    await p.add();
+    p.run('armFirstPlay()');
+    assert.equal(requests, 0);
+    assert.equal(p.world.incoming.length, 0);
+    assert.equal(p.resumes(), 0);
+    assert.equal(p.starts.length, 0);
+  });
+}

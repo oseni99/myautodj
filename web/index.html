@@ -25,9 +25,10 @@
 </header>
 
 <main>
+  <div id="libraryStatus" role="status" aria-live="polite"><p class="sub" id="libraryStatusText">Loading your library…</p><button class="btn small" id="libraryRetry" hidden>Retry</button></div>
   <!-- Mix -->
   <section class="view" id="vMix" aria-label="Mix">
-    <h1 id="nowTitle">Ready to mix</h1>
+    <h1 id="nowTitle">Your mix</h1>
     <p id="nowArtist"></p>
     <figure class="wave" id="strip" aria-hidden="true" hidden>
       <div class="bars">
@@ -114,7 +115,7 @@
     <div class="head">
       <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
         <h1 class="jam-name" id="jamTitle">Jam</h1>
-        <p class="sub num" id="jamSub">No jam running</p>
+        <p class="sub num" id="jamSub"></p>
       </div>
       <button class="btn" id="jamEnd" hidden>End jam</button>
     </div>
@@ -186,7 +187,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const post = (url, body) => accountFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 // Draws only when the markup changed, so a 2-second refresh doesn't reset what you're touching,
 // and never mid-swipe.
 const draw = (el, html) => { if (el.dataset.html !== html && !swipes[el.id]?.drag) { el.dataset.html = html; el.innerHTML = html; } };
@@ -285,20 +286,27 @@ function toast(text, action, fn) {
 const hideToast = () => $("toast").classList.add("out");
 
 // ---------- account ----------
-fetch(API + "/api/me").then(r => r.json()).then(({ name, admin }) => {
+window.showIdentity = ({ name, admin }) => {
   $("menuBench").hidden = !admin;
   if (!name) return;
   $("avatar").hidden = false;
   $("avatar").textContent = name[0];
   $("menuWho").textContent = `Signed in as ${name}`;
-});
+};
+identityReady.then(window.showIdentity).catch(() => {});
 $("avatar").onclick = e => {
   e.stopPropagation();
   $("menu").hidden = !$("menu").hidden;
   $("avatar").setAttribute("aria-expanded", !$("menu").hidden);
 };
 document.addEventListener("click", e => { if (!$("menu").contains(e.target)) $("menu").hidden = true; });
-$("logout").onclick = async () => { await fetch(API + "/api/logout", { method: "POST" }); location.replace("/login"); };
+$("logout").onclick = async () => {
+  try {
+    const response = await fetch(API + "/api/logout", { method: "POST" });
+    if (!response.ok) throw new Error();
+    location.replace("/login");
+  } catch { toast("Couldn't sign out. Try again."); }
+};
 
 // ---------- mix ----------
 const SHAPE_NAMES = { build: "Build up", steady: "Steady", down: "Wind down", afro2ama: "Afrobeats to Amapiano", ama2afro: "Amapiano to Afrobeats" };
@@ -333,7 +341,7 @@ const minutes = songs => Math.max(1, Math.round(songs.reduce((s, t) => s + playa
 // /api/tracks/<id>/peaks. The played part turns pink; the next song shows in lilac under the mix zone.
 const BARS = 57, peaksOf = new Map();
 const peaks = id => {
-  if (!peaksOf.has(id)) peaksOf.set(id, fetch(API + `/api/tracks/${id}/peaks`).then(r => r.ok ? r.json() : null).catch(() => null));
+  if (!peaksOf.has(id)) peaksOf.set(id, accountFetch(API + `/api/tracks/${id}/peaks`).then(r => r.ok ? r.json() : null).catch(() => null));
   return peaksOf.get(id);
 };
 // n bars over seconds [from, to) of a song; even bars while its peaks load, or if they can't.
@@ -374,6 +382,7 @@ function drawWave(st, cur, dur, p, mixAt) {
 
 // Four times a second: the playing song, the countdown to the next mix, the waveform.
 function tick() {
+  if (libraryState !== "ready") return;
   const request = firstPlay;
   syncFirstPlay();
   if (request !== firstPlay) drawLibrary();
@@ -474,6 +483,7 @@ $("setList").onclick = e => {
 // Taking a song out can be undone, so a flick or a long swipe does it straight away.
 swipeable($("setList"), { commit: 130, flick: true, act: (id, f) => takeOut(id, f.closest(".row")) });
 function takeOut(id, row) {
+  if (libraryState !== "ready") return;
   const t = tracks.find(x => x.id === id) ?? window.jamSongs?.find(x => x.id === id);
   const title = songName(t ?? { title: "Song" }).title, code = window.jamCode;
   row.classList.add("gone");  // fold the row away, then take it out
@@ -486,7 +496,7 @@ function takeOut(id, row) {
         catch { drawSet(); toast("Couldn't refresh the jam. Check your connection and try again."); }
       };
       try {
-        const r = await fetch(`/api/jams/${code}/songs/${id}`, { method: "DELETE" });
+        const r = await accountFetch(`/api/jams/${code}/songs/${id}`, { method: "DELETE" });
         if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't take it out of the jam.");
         return toast(`${title} is out of ${jamName(window.jam?.host ?? me)}`, "Undo", async () => {
           try {
@@ -543,6 +553,7 @@ function syncFirstPlay() {
   if (!mixPlaySong(t.id)) firstPlay = { ...request, phase: "offered" };
 }
 function chooseFirstPlay(e) {
+  if (libraryState !== "ready") return;
   const button = e.target.closest("button[data-first-play]");
   if (!button) return false;
   e.preventDefault();
@@ -557,6 +568,7 @@ function chooseFirstPlay(e) {
   return true;
 }
 function armFirstPlay() {
+  if (libraryState !== "ready") return;
   const request = firstPlay = { ...firstPlay, phase: "armed" };
   const blocked = () => {
     if (firstPlay !== request) return;
@@ -593,12 +605,13 @@ $("find").onsubmit = e => { e.preventDefault(); findOnYouTube(); $("q").blur(); 
 $("libYt").onclick = () => findOnYouTube();
 
 async function findOnYouTube() {
+  if (libraryState !== "ready") return;
   const q = query(), jam = window.jamCode ?? "";
   if (!q) return;
   const search = yt = { q, jam, results: [], note: "", link: isLink(q), busy: true };
   drawLibrary();
   try {
-    const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
+    const r = await accountFetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
     if (!r.ok) { search.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
     const results = await r.json();
     if (yt !== search || jam !== (window.jamCode ?? "")) return;
@@ -612,6 +625,7 @@ async function findOnYouTube() {
 }
 
 async function addFromYouTube(items, jam = window.jamCode ?? "") {
+  if (libraryState !== "ready") return;
   items = items.filter(r => dl[dlKey(r.id, jam)]?.status !== "submitting");
   if (!items.length) return;
   if (!jam && !window.jamSongs && !mixState().running && (!firstPlay || firstPlay.phase === "offered"))
@@ -777,12 +791,13 @@ $("songs").onclick = async e => {
   if (del) return deleteSong(del.dataset.del);
 };
 async function deleteSong(id) {
+  if (libraryState !== "ready") return;
   const st = mixState(), t = tracks.find(x => x.id === id);
   // Redraws both lists, so a swiped row comes back if the song stays.
   const done = message => { if (message) toast(message); $("songs").dataset.html = $("onWay").dataset.html = ""; refresh(); };
   if (st.running && (st.current?.t.id === id || st.next?.B.t.id === id)) return done("This song is playing or lined up next. Stop the mix first.");
   let r;
-  try { r = await fetch(`/api/tracks/${id}`, { method: "DELETE" }); }
+  try { r = await accountFetch(`/api/tracks/${id}`, { method: "DELETE" }); }
   catch { return done("Couldn't reach mydj. Check your connection and try again."); }
   if (!r.ok && r.status !== 404) return done((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
   resetRing("t:" + id);
@@ -864,7 +879,7 @@ $("jamJoin").onsubmit = async e => {
   const code = $("joinCode").value;
   if (code.length < 6) return;
   drawJoin("checking");
-  const r = await fetch(`/api/jams/${code}/exists`).catch(() => null);
+  const r = await accountFetch(`/api/jams/${code}/exists`).catch(() => null);
   if (!r?.ok) return drawJoin("missing");
   $("joinOpen").href = `/jam/${code}`;
   $("joinOpen").textContent = `Open ${jamName((await r.json()).host)}`;
@@ -879,7 +894,7 @@ $("jamEnd").onclick = async () => {
     return setTimeout(() => { endAsked = false; $("jamEnd").textContent = "End jam"; $("jamEnd").classList.remove("danger"); }, 3000);
   }
   try {
-    const r = await fetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
+    const r = await accountFetch(`/api/jams/${window.jamCode}`, { method: "DELETE" });
     if (!r.ok) return toast((await r.json().catch(() => ({}))).detail ?? "Couldn't end the jam. Try again.");
     toast("Jam ended. Songs added only for it are gone; everyone's library songs stay.");
     refresh();
@@ -897,29 +912,31 @@ $("jamShare").onclick = async () => {
 // A reload throws the mixer away with the page. While playing, where the set is gets saved every 2 s
 // (under your name, on this phone); after a reload the first tap anywhere carries on from there. A browser
 // won't start sound before a tap on the new page, so that tap can't be skipped (a laptop may allow it).
-const RESUME = storeKey("resume"), RESUME_FOR = 3 * 3600 * 1000;
+const RESUME = () => storeKey("resume"), RESUME_FOR = 3 * 3600 * 1000;
 let wasRunning = false, resumeOffer = null, offered = false;
 window.clearMixResume = () => {
   wasRunning = false;
   resumeOffer = null;
   $("resumeHint").hidden = true;
-  try { localStorage.removeItem(RESUME); } catch {}
+  try { localStorage.removeItem(RESUME()); } catch {}
 };
 setInterval(() => {  // not gated on a hidden tab, so a locked phone keeps saving while it can
+  if (libraryState !== "ready") return;
   const st = mixState();
   if (st.running && st.current) {
     wasRunning = true;
     const saved = { ids: mixDebug().ids, id: st.current.t.id, pos: st.posAt(st.current, ctx.currentTime), paused: st.paused, at: Date.now() };
-    try { localStorage.setItem(RESUME, JSON.stringify(saved)); } catch {}
+    try { localStorage.setItem(RESUME(), JSON.stringify(saved)); } catch {}
   } else if (wasRunning) {  // Stop pressed, or the set finished: nothing to pick up
     window.clearMixResume();
   }
 }, 2000);
 function offerResume() {
+  if (libraryState !== "ready") return;
   if (offered) return;
   offered = true;
   let r = null;
-  try { r = JSON.parse(localStorage.getItem(RESUME) || "null"); } catch {}
+  try { r = JSON.parse(localStorage.getItem(RESUME()) || "null"); } catch {}
   if (!r || r.paused || Date.now() - r.at > RESUME_FOR) return;
   const t = (window.jamSongs ?? tracks).find(x => x.id === r.id);
   resumeOffer = r;
@@ -928,6 +945,7 @@ function offerResume() {
   ctx.resume().then(() => ctx.state === "running" && resumeOffer && resumeNow()).catch(() => {});  // allowed without a tap here
 }
 function resumeNow() {
+  if (libraryState !== "ready") return;
   clearFirstPlay();
   const r = resumeOffer;
   resumeOffer = null;
@@ -945,7 +963,7 @@ async function refresh() {
   if (incoming.length) destinations.add("");
   for (const jam of destinations) {
     const before = { ...dl };
-    const list = await (await fetch(API + `/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json();
+    const list = await (await accountFetch(API + `/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json();
     for (const s of list) dl[dlKey(s.id, jam)] = s;
     // The app forgets downloads when it restarts; ask again for any that vanished.
     if (!jam) await addFromYouTube(incoming.filter(i => dl[dlKey(i.id, "")] === before[dlKey(i.id, "")]
@@ -957,6 +975,26 @@ async function refresh() {
   drawSet(); drawJam(); drawShapes(); tick();
   offerResume();  // once the songs are in, so the set can be found
 }
+const gatedControls = new Map([...document.querySelectorAll(".view button, .view input, .view select")].map(el => [el, el.disabled]));
+window.drawLibraryStatus = state => {
+  $("libraryStatus").hidden = state === "ready";
+  $("libraryStatusText").textContent = state === "failed" ? "Couldn't load your library." : "Loading your library…";
+  $("libraryRetry").hidden = state !== "failed";
+  for (const view of document.querySelectorAll(".view")) view.inert = state !== "ready";
+  for (const [el, disabled] of gatedControls) el.disabled = state !== "ready" || disabled;
+};
+$("libraryRetry").onclick = retryLibrary;
+for (const el of document.querySelectorAll(".view *, #mixPlay, #mixPause, #mixSkip, #mixStop")) {
+  for (const event of ["onclick", "onchange", "oninput", "onsubmit"])
+    if (el[event]) {
+      const action = el[event];
+      el[event] = function(e) {
+        if (libraryState !== "ready") { e?.preventDefault(); return; }
+        return action.call(this, e);
+      };
+    }
+}
+window.drawLibraryStatus(libraryState);
 refresh();
 </script>
 </body>

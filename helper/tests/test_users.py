@@ -1,8 +1,15 @@
+import base64
+import hashlib
+import hmac
 import importlib
+import time
+
+import httpx2 as httpx
 import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,10 +26,9 @@ def server(tmp_path_factory):
 
 @pytest.fixture
 def deleted(server, monkeypatch, tmp_path):
-    """Sign-in on, nobody signed up yet; returns the songs fully deleted from the bucket."""
+    """Edge identity required; no library memberships yet. Return fully deleted songs."""
     monkeypatch.setattr(server.media, "validate_file", lambda path: None)
     monkeypatch.setattr(server, "KEY", "k3y")
-    monkeypatch.setattr(server, "INVITE", "come in")
     monkeypatch.setattr(server, "_users", {})
     monkeypatch.setattr(server, "USERS", tmp_path / "users.json")
     monkeypatch.setattr(server, "_advance", lambda tid, status, **f: server._update(tid, status=status, **f))
@@ -33,41 +39,43 @@ def deleted(server, monkeypatch, tmp_path):
     return calls
 
 
-def sign_up(server, name, invite="come in"):
-    c = TestClient(server.app, base_url="https://testserver")  # the cookie is Secure
-    return c, c.post("/api/signup", json={"name": name, "password": "secret1", "invite": invite})
+def assertion(key, name="ann", method="GET", path="/api/tracks", purpose="user", **overrides):
+    claims = {"sub": name, "method": method, "path": path, "purpose": purpose, "exp": int(time.time()) + 120}
+    claims.update(overrides)
+    payload = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode()).decode().rstrip("=")
+    signature = hmac.new(key.encode(), ("mydj-edge-v1." + payload).encode(), hashlib.sha256).hexdigest()
+    return payload + "." + signature
+
+
+class EdgeAuth(httpx.Auth):
+    def __init__(self, server, name="ann", purpose="user"):
+        self.server, self.name, self.purpose = server, name, purpose
+
+    def auth_flow(self, request):
+        raw_path, separator, query = request.url.raw_path.decode("ascii").partition("?")
+        path = quote(unquote(raw_path), safe="/!~*'()") + (separator + query if separator else "")
+        request.headers["X-Mydj-Identity"] = assertion(
+            self.server.KEY, self.name, request.method, path, self.purpose)
+        yield request
+
+
+def sign_up(server, name):
+    c = TestClient(server.app, base_url="https://testserver")
+    c.auth = EdgeAuth(server, name.lower())
+    return c, c.get("/api/tracks")
 
 
 def ids(c):
     return [t["id"] for t in c.get("/api/tracks").json()]
 
 
-def test_sign_up_needs_the_invite(server, deleted, monkeypatch):
-    assert sign_up(server, "ann", invite="guess")[1].status_code == 403, "wrong invite: refused"
-    monkeypatch.setattr(server, "INVITE", "")
-    assert sign_up(server, "ann", invite="")[1].status_code == 403, "no invite set: sign-up closed"
-
-
-def test_first_account_gets_every_song_the_second_none(server, deleted):
+def test_first_and_later_accounts_start_empty(server, deleted):
     old = server._import(b"an old song", "Old.mp3")["id"]
-    a, r = sign_up(server, "Ann")
-    assert r.json()["name"] == "ann" and a.get("/api/me").json()["name"] == "ann", "names are lowercased"
-    assert old in ids(a), "the first account has the songs already there"
+    a, response = sign_up(server, "ann")
+    assert response.status_code == 200 and ids(a) == []
     b, _ = sign_up(server, "bob")
-    assert ids(b) == [], "the second account starts empty"
-
-
-def test_wrong_password_and_tampered_cookie_are_refused(server, deleted):
-    a, _ = sign_up(server, "ann")
-    sign_up(server, "bob")
-    c = TestClient(server.app, base_url="https://testserver")
-    assert c.post("/api/login", json={"name": "ann", "password": "wrong!"}).status_code == 401, "wrong password"
-    assert c.post("/api/login", json={"name": "ann", "password": "secret1"}).status_code == 200, "right password"
-    sig = a.cookies["mydj_user"].split(".")[1]
-    for forged in ["bob." + sig, "ann." + "0" * 64, "ann"]:
-        t = TestClient(server.app, base_url="https://testserver", cookies={"mydj_user": forged})
-        assert t.get("/api/tracks").status_code == 401, f"forged cookie {forged[:8]}… let in"
-    assert "secret1" not in server.USERS.read_text(), "users.json holds the plain password"
+    assert ids(b) == [] and server._meta_path(old).exists()
+    assert json.loads(server.USERS.read_text()) == {"ann": {"songs": []}, "bob": {"songs": []}}
 
 
 def test_songs_are_shared_but_each_list_is_its_own(server, deleted):
@@ -86,23 +94,12 @@ def test_songs_are_shared_but_each_list_is_its_own(server, deleted):
     assert json.loads(server.USERS.read_text())["bob"]["songs"] == [], "users.json reflects the delete"
 
 
-def test_the_page_learns_who_is_signed_in_from_mydj_name(server, deleted):
+def test_tracks_identify_the_verified_account_not_the_readable_cookie(server, deleted):
     a, _ = sign_up(server, "ann")
-    a.get("/api/me")
-    assert a.cookies.get("mydj_name") == "ann", "a signed-in request tells the page whose lists to use"
-    signed = a.cookies.get("mydj_user")
-    r = TestClient(server.app, base_url="https://testserver").get(
-        "/api/me", headers={"Cookie": f"mydj_user={signed}; mydj_name=bob"})  # bob's name left in this browser
-    assert "mydj_name=ann" in r.headers.get("set-cookie", ""), "a name left by someone else is corrected"
-
-
-def test_tracks_identify_the_authenticated_account_not_the_readable_cookie(server, deleted):
-    a, _ = sign_up(server, "ann")
-    signed = a.cookies.get("mydj_user")
-    r = TestClient(server.app, base_url="https://testserver").get(
-        "/api/tracks", headers={"Cookie": f"mydj_user={signed}; mydj_name=bob"})
+    r = a.get("/api/tracks", headers={"Cookie": "mydj_user=bob.old; mydj_name=bob"})
     assert r.status_code == 200
     assert r.headers.get("X-Mydj-User") == "ann"
+    assert "set-cookie" not in r.headers
     assert isinstance(r.json(), list)
 
 
@@ -143,7 +140,7 @@ def test_only_admins_open_the_bench(server, deleted, monkeypatch):
     assert a.get("/bench").status_code == 200 and a.get("/api/me").json()["admin"], "an admin gets the bench"
     assert b.get("/bench").status_code == 404 and not b.get("/api/me").json()["admin"], "anyone else doesn't"
     out = TestClient(server.app, base_url="https://testserver")
-    assert out.get("/bench", follow_redirects=False).headers["location"] == "/login", "signed out: to sign-in"
+    assert out.get("/bench", follow_redirects=False).status_code == 401
 
 
 def test_bench_static_address_cannot_bypass_admin_check(server, deleted, monkeypatch):

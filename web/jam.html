@@ -25,7 +25,8 @@
   <div class="head">
     <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
       <h1 class="jam-name" id="whose">Jam</h1>
-      <p class="sub" id="sub">Loading…</p>
+      <p class="sub" id="sub" role="status">Loading your jam…</p>
+      <button class="btn small" id="retry" hidden>Retry</button>
     </div>
   </div>
 
@@ -74,7 +75,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = (url, body) => accountFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
 const code = location.pathname.split("/")[2];
 let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set(), submitting = new Set();
@@ -86,17 +87,80 @@ const query = () => $("q").value.trim();
 const isLink = q => /^https?:\/\//i.test(q);
 
 function ended() {
+  jamState = "ended";
+  $("retry").hidden = true;
+  $("jam").inert = true;
   $("jam").hidden = true; $("ended").hidden = false;
   if (!state) $("whose").textContent = "Jam";
   $("sub").textContent = "Ended";
   clearInterval(timer);
 }
 
-async function refresh() {
-  const r = await fetch(`/api/jams/${code}`);
+let me, joined = false, jamState = "loading", loading = null;
+async function accountFetch(url, options = {}) {
+  if (me === undefined) throw new Error("Account is not verified");
+  const r = await fetch(url, { ...options, headers: { ...options.headers, "X-Mydj-Account": me } });
+  const owner = r.headers?.get("X-Mydj-User");
+  if (owner != null && owner !== me) {
+    jamState = "failed";
+    $("jam").inert = true;
+    location.reload();
+    throw new Error("Account changed");
+  }
+  return r;
+}
+async function boundedFetch(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try { return await (url === "/api/me" ? fetch : accountFetch)(url, { ...options, signal: controller.signal }); }
+  finally { clearTimeout(timeout); }
+}
+function checkResponse(r, owned = false) {
+  if (r.status === 401) { location.replace(`/login?next=${encodeURIComponent(location.pathname)}`); throw new Error("Sign in required"); }
+  if (!r.ok) throw new Error("Couldn't load your jam.");
+  if (owned) {
+    const owner = r.headers.get("X-Mydj-User");
+    if (owner === null) throw new Error("Missing account identity");
+    if (owner !== me) { location.reload(); throw new Error("Account changed"); }
+  }
+}
+function refresh() {
+  if (loading) return loading;
+  if (jamState === "failed" || jamState === "ended") return Promise.resolve();
+  loading = loadState().catch(() => {
+    if (jamState !== "ready" && jamState !== "ended") {
+      jamState = "failed";
+      $("sub").textContent = "Couldn't load your jam.";
+      $("retry").hidden = false;
+    }
+  }).finally(() => { loading = null; });
+  return loading;
+}
+async function loadState() {
+  if (me === undefined) {
+    const identity = await boundedFetch("/api/me");
+    checkResponse(identity);
+    const body = await identity.json();
+    if (!body || typeof body.name !== "string" || !body.name) throw new Error("Sign in required");
+    me = body.name;
+  }
+  if (!joined) {
+    const join = await boundedFetch(`/api/jams/${code}/join`, { method: "POST" });
+    if (join.status === 404) return ended();
+    checkResponse(join);
+    joined = true;
+  }
+  const r = await boundedFetch(`/api/jams/${code}`);
   if (r.status === 404) return ended();
-  if (!r.ok) { $("sub").textContent = (await r.json().catch(() => ({}))).detail ?? "Couldn't load the jam."; return; }
-  state = await r.json();
+  checkResponse(r, true);
+  const songs = await boundedFetch("/api/tracks");
+  checkResponse(songs, true);
+  const next = await r.json(), nextLibrary = await songs.json();
+  if (!next || !Array.isArray(nextLibrary)) throw new Error("Invalid jam");
+  state = next; library = nextLibrary;
+  jamState = "ready";
+  $("jam").inert = false;
+  $("retry").hidden = true;
   document.title = `${jamName(state.host)} · mydj`;
   draw($("whose"), `<span class="clip">${esc(hostName(state.host))}</span><span>'s jam</span>`);  // a long name is cut short, "'s jam" stays
   $("jam").hidden = false;
@@ -159,12 +223,13 @@ function drawYt() {
 }
 
 async function findOnYouTube() {
+  if (jamState !== "ready") return;
   const q = query();
   if (!q) return;
   const search = yt = { q, results: [], note: "", busy: true };
   drawYt(); drawLibrary();
   try {
-    const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&jam=${code}`);
+    const r = await accountFetch(`/api/youtube/search?q=${encodeURIComponent(q)}&jam=${code}`);
     if (!r.ok) { search.note = (await r.json().catch(() => ({}))).detail ?? "Couldn't search right now. Try again."; return; }
     search.results = await r.json();
     if (yt !== search) return;
@@ -178,6 +243,7 @@ async function findOnYouTube() {
 }
 
 async function addFromYouTube(items) {
+  if (jamState !== "ready") return;
   for (const r of items) {
     asked.add(r.id);
     submitting.add(r.id);
@@ -205,6 +271,7 @@ $("findYt").onclick = findOnYouTube;
 $("ytList").onclick = e => { const b = e.target.closest("button[data-yt]"); if (b) addFromYouTube([yt.results.find(r => r.id === b.dataset.yt)]); };
 $("ytAll").onclick = e => { if (e.target.id === "ytAddAll") addFromYouTube(yt.results.filter(r => !r.in_library && !added(r.id))); };
 $("library").onclick = async e => {
+  if (jamState !== "ready") return;
   const b = e.target.closest("button[data-lib]");
   if (!b) return;
   b.disabled = true;
@@ -223,13 +290,20 @@ $("library").onclick = async e => {
 // One refresh at a time: waking the app takes about 12 s, and the ticks would pile up behind it.
 let refreshing = false;
 async function poll() {
-  if (document.hidden || refreshing) return;
+  if (document.hidden || refreshing || jamState !== "ready") return;
   refreshing = true;
   try { await refresh(); } finally { refreshing = false; }
 }
 const timer = setInterval(poll, 2000);
 document.addEventListener("visibilitychange", poll);
-fetch("/api/tracks").then(r => r.json()).then(t => { library = t; state && drawLibrary(); });
+$("jam").inert = true;
+$("retry").onclick = () => {
+  if (loading) return;
+  jamState = "loading";
+  $("sub").textContent = "Loading your jam…";
+  $("retry").hidden = true;
+  refresh();
+};
 refresh();
 </script>
 </body>

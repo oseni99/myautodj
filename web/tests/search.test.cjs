@@ -16,6 +16,8 @@ function searchPage(file) {
     query: () => q, isLink: () => false, drawLibrary() {}, drawYt() {}, code: 'shared', asked: new Set(), submitting: new Set(), state: { downloading: [] }, yt: {}, dl: {}, dlKey: id => id,
     fetch: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
   };
+  world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   if (file === 'youtube.js') vm.runInContext(source, world);
@@ -65,7 +67,9 @@ for (const outcome of ['http', 'network', 'accepted']) {
       jamName: String, toast: message => messages.push(message),
       post: async () => { if (outcome === 'network') throw new Error('offline'); return { ok: outcome === 'accepted', status: outcome === 'accepted' ? 200 : 500, json: async () => ({ detail: 'Try again' }) }; },
     };
-    vm.createContext(world);
+    world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
+  vm.createContext(world);
     vm.runInContext(source.slice(source.indexOf('async function addFromYouTube'), source.indexOf('$("q").oninput')), world);
     await world.addFromYouTube([{ id: 'video', title: 'Song' }]);
     assert.equal(world.asked.has('video'), outcome === 'accepted');

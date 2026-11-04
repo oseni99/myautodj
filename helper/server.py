@@ -6,7 +6,6 @@ import os
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import hashlib
-import hmac
 import io
 import json
 import math
@@ -35,6 +34,7 @@ from pydantic import BaseModel, Field
 
 import applemusic
 import genre
+import edge_identity
 import media
 import spotify
 import storage
@@ -46,8 +46,8 @@ DATA = storage.DATA
 WEB = ROOT.parent / "web"
 DATA.mkdir(parents=True, exist_ok=True)
 SR = 44100
-KEY = os.environ.get("MYDJ_KEY", "")  # when set, everyone signs in, and it signs their cookie
-INVITE = os.environ.get("MYDJ_INVITE", "")  # needed to sign up; unset, sign-up is closed
+KEY = os.environ.get("MYDJ_KEY", "")
+EDGE_AUTH = os.environ.get("MYDJ_EDGE_AUTH", "") == "1"
 ADMINS = {n.strip().lower() for n in os.environ.get("MYDJ_ADMINS", "").split(",") if n.strip()}  # may open /bench
 
 app = FastAPI()
@@ -59,14 +59,12 @@ async def _media_error(request, error):
 
 
 # ---------- people ----------
-# users.json: {name: {"salt": hex, "hash": hex, "songs": [song id, ...]}}. A song is stored once
+# users.json: {name: {"songs": [song id, ...]}}. A song is stored once
 # and belongs to everyone whose list has its id.
 USERS = DATA / "users.json"
 _users_lock = threading.Lock()
 storage.ensure(USERS)
 _users: dict[str, dict] = json.loads(USERS.read_text()) if USERS.exists() else {}
-OPEN = {"/login", "/api/login", "/api/signup", "/api/logout",
-        "/web/app.css", "/web/icon-512.png", "/web/apple-touch-icon.png"}  # the sign-in page's look
 
 
 def _save_state(path: Path, state: dict) -> None:
@@ -111,40 +109,42 @@ def _save_jams() -> None:
     _save_state(JAMS, _jams)
 
 
-def _hash(password: str, salt: bytes) -> str:
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
-
-
-def _sign(name: str) -> str:
-    return hmac.new(KEY.encode(), name.encode(), hashlib.sha256).hexdigest()
-
-
-def _cookie_user(request) -> str | None:
-    name, _, sig = request.cookies.get("mydj_user", "").partition(".")
-    return name if name in _users and hmac.compare_digest(sig.encode(), _sign(name).encode()) else None
+def _ensure_library_user(name: str) -> None:
+    with _users_lock:
+        if name not in _users:
+            _users[name] = {"songs": []}
+            _save_users()
 
 
 @app.middleware("http")
 async def _sign_in_check(request, call_next):
-    """With MYDJ_KEY set, every request needs a signed-in cookie, except signing in itself."""
-    request.state.user = None  # sign-in off (local mode): one shared library, as before
+    request.state.user = None
+    if EDGE_AUTH and not KEY:
+        return PlainTextResponse("Identity service is not configured", 503)
     if KEY:
-        request.state.user = _cookie_user(request)
-        if not request.state.user and request.url.path not in OPEN:
-            if request.url.path in ("/", "/bench"):
-                return RedirectResponse("/login", 303)
-            if request.url.path.startswith("/jam/"):  # a scanned jam code: sign in, then join
-                return RedirectResponse("/login?next=" + quote(request.url.path), 303)
+        try:
+            path = quote(request.scope["path"], safe="/!~*'()")
+            if request.scope["query_string"]:
+                path += "?" + request.scope["query_string"].decode("ascii")
+            identity = edge_identity.verify(request.headers.get("X-Mydj-Identity", ""), KEY, request.method, path)
+        except ValueError:
             return PlainTextResponse("Not signed in", 401)
+        if identity["purpose"] == "wake":
+            return JSONResponse({"ok": True})
+        request.state.user = identity["sub"]
+    expected_user = request.headers.get("X-Mydj-Account")
+    if expected_user is not None and expected_user != (request.state.user or ""):
+        return JSONResponse({"detail": "Account changed. Reload the app."}, status_code=409,
+                            headers={"X-Mydj-User": request.state.user or ""})
+    if request.state.user and request.url.path.startswith("/api/") and request.url.path != "/api/wake":
+        try:
+            await run_in_threadpool(_ensure_library_user, request.state.user)
+        except Exception:
+            return PlainTextResponse("Library storage is unavailable. Retry shortly.", 503)
     if request.url.path.startswith("/web/") and Path(request.url.path).name.lower() == "bench.html":
         return PlainTextResponse("Not found", 404)
     response = await call_next(request)
-    user = request.state.user
-    if user and request.cookies.get("mydj_name") != user:
-        # Readable by the page, which keeps each person's queued songs and ticks under their name.
-        # It proves nothing: mydj_user decides who you are.
-        response.set_cookie("mydj_name", user, max_age=365 * 86400, secure=True, samesite="lax")
-    elif not KEY and request.cookies.get("mydj_name"):
+    if not KEY and request.cookies.get("mydj_name"):
         response.delete_cookie("mydj_name", secure=True, samesite="lax")
     return response
 
@@ -768,9 +768,10 @@ def start_jam(request: Request):
 
 
 @app.get("/api/jams/mine")
-def my_jam(request: Request):
+def my_jam(request: Request, response: Response):
     """The jam you host, with its songs as full tracks so your page can plan and play them; null if none."""
     user = _signed_in_user(request)
+    response.headers["X-Mydj-User"] = user
     code = next((c for c, j in list(_jams.items()) if j["host"] == user), None)
     jam = code and _live_jam(code)
     if not jam:
@@ -797,10 +798,11 @@ def jam_exists(code: str, request: Request):
 
 
 @app.get("/api/jams/{code}")
-def jam_state(code: str, request: Request):
+def jam_state(code: str, request: Request, response: Response):
     """What a guest sees: whose jam, what's playing, every song in it with who added it (the same jam
     the host sees), and their own downloads still on the way."""
     jam, user = _member(code, request), request.state.user
+    response.headers["X-Mydj-User"] = user
     metas = {s["id"]: _read_meta(s["id"]) for s in jam["songs"] if _meta_path(s["id"]).exists()}
     return {"code": code, "host": jam["host"], "in_jam": [s["id"] for s in jam["songs"]],
             "now": _title(metas[jam["now"]]) if jam["now"] in metas else None,
@@ -890,6 +892,19 @@ def jam_qr(code: str, base: str, request: Request):
     buf = io.BytesIO()
     segno.make(f"{base}/jam/{code}", error="m").save(buf, kind="svg", scale=8, border=2)
     return Response(buf.getvalue(), media_type="image/svg+xml")
+
+
+@app.post("/api/jams/{code}/join")
+def join_jam(code: str, request: Request):
+    user = _signed_in_user(request)
+    with _jams_lock:
+        jam = _jams.get(code)
+        if not jam:
+            raise HTTPException(404, "This jam has ended.")
+        if user != jam["host"] and user not in jam["guests"]:
+            jam["guests"].append(user)
+            _save_jams()
+    return {"joined": code}
 
 
 @app.get("/jam/{code}")
@@ -1053,65 +1068,24 @@ def data_file(path: str):
     return FileResponse(f)
 
 
-class Account(BaseModel):
-    name: str
-    password: str
-    invite: str = ""
-    next: str = ""  # where the sign-in page goes afterwards
-
-
-def _signed_in(name: str, next: str = "") -> JSONResponse:
-    # Only back to a jam: any other address here would let a link send people off-site after sign-in.
-    response = JSONResponse({"name": name, "next": next if re.fullmatch(r"/jam/[a-z0-9]{1,16}", next) else "/"})
-    response.set_cookie("mydj_user", f"{name}.{_sign(name)}", max_age=365 * 86400,
-                        httponly=True, secure=True, samesite="lax")
-    return response
-
-
-@app.post("/api/signup")
-def signup(req: Account):
-    name = req.name.strip().lower()
-    if not INVITE or not hmac.compare_digest(req.invite.encode(), INVITE.encode()):
-        raise HTTPException(403, "That invite word isn't right.")
-    if not re.fullmatch(r"[a-z0-9_-]{1,32}", name):
-        raise HTTPException(400, "Usernames are up to 32 letters, numbers, - or _.")
-    if len(req.password) < 6:
-        raise HTTPException(400, "Passwords need at least 6 characters.")
-    salt = secrets.token_bytes(16)
-    with _import_lock, _users_lock:  # the first account takes every song, so no import may slip in between
-        if name in _users:
-            raise HTTPException(409, "That username is taken.")
-        first = not _users
-        songs = [p.parent.name for p in sorted(DATA.glob("*/meta.json"), key=os.path.getmtime)] if first else []
-        _users[name] = {"salt": salt.hex(), "hash": _hash(req.password, salt), "songs": songs}
-        _save_users()
-    return _signed_in(name, req.next)
-
-
-@app.post("/api/login")
-def login(req: Account):
-    name = req.name.strip().lower()
-    u = _users.get(name)
-    if not u or not hmac.compare_digest(_hash(req.password, bytes.fromhex(u["salt"])), u["hash"]):
-        raise HTTPException(401, "Wrong username or password.")
-    return _signed_in(name, req.next)
-
-
-@app.post("/api/logout")
-def logout():
-    response = JSONResponse({"ok": True})
-    response.delete_cookie("mydj_user", httponly=True, secure=True, samesite="lax")
-    return response
-
-
 def _admin(request: Request) -> bool:
     return not KEY or request.state.user in ADMINS  # sign-in off (local): it's your own machine
 
 
 @app.get("/api/me")
 def me(request: Request):
-    _wake("render")  # the app just opened: the first mix will want it
     return {"name": request.state.user, "admin": _admin(request)}
+
+
+@app.post("/api/wake")
+def wake_web():
+    return {"ok": True}
+
+
+@app.post("/api/library/start")
+def start_library(request: Request):
+    _wake("render")
+    return {"ok": True}
 
 
 @app.get("/login")

@@ -58,8 +58,8 @@ def test_sign_in_is_required_when_key_set(server, monkeypatch):
     c = TestClient(server.app, base_url="https://testserver")
     assert c.get("/api/tracks").status_code == 401, "no cookie: refused"
     assert c.get("/api/tracks", headers={"X-Mydj-Key": "k3y"}).status_code == 401, "the old key header is gone"
-    assert c.get("/?key=k3y", follow_redirects=False).headers["location"] == "/login", "the old key link is gone"
-    assert c.get("/login").status_code == 200, "the sign-in page is open"
+    assert c.get("/?key=k3y", follow_redirects=False).status_code == 401, "the old key link is gone"
+    assert c.get("/login").status_code == 401, "Cloudflare serves the public sign-in page"
 
 
 def test_a_dropped_song_is_imported_once(server, monkeypatch):

@@ -4,7 +4,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from test_users import deleted, server  # noqa: F401
+from test_users import deleted, server, EdgeAuth  # noqa: F401
 
 
 @pytest.mark.parametrize('kind', ['users', 'jams'])
@@ -39,7 +39,11 @@ def test_failed_save_restores_memory_and_local_json_then_retry_persists(server, 
     assert state != before
 
 
-def test_failed_signup_is_retryable_and_does_not_leave_an_account(server, deleted, monkeypatch):
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_empty_library_provision_is_retryable(server, deleted, monkeypatch, existing):
+    if existing:
+        server._users["bob"] = {"songs": ["owned-song"]}
+        server._save_users()
     client = TestClient(server.app, base_url='https://testserver', raise_server_exceptions=False)
     before = server.USERS.read_bytes() if server.USERS.exists() else None
     attempts = []
@@ -48,10 +52,12 @@ def test_failed_signup_is_retryable_and_does_not_leave_an_account(server, delete
         if len(attempts) == 1:
             raise OSError('bucket down')
     monkeypatch.setattr(server.storage, 'put', upload)
-    body = {'name': 'ann', 'password': 'secret1', 'invite': 'come in'}
-    assert client.post('/api/signup', json=body).status_code == 500
+    client.auth = EdgeAuth(server)
+    assert client.get('/api/tracks').status_code == 503
     assert 'ann' not in server._users
+    if existing:
+        assert server._users['bob'] == {'songs': ['owned-song']}
     assert (server.USERS.read_bytes() if server.USERS.exists() else None) == before
-    assert client.post('/api/signup', json=body).status_code == 200
+    assert client.get('/api/tracks').status_code == 200
     assert json.loads(server.USERS.read_text()) == server._users
     assert len(attempts) == 2

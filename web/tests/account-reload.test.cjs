@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 function page({ name = 'ann', owner = 'ann', status = 200 } = {}) {
-  const storage = new Map([[name ? `incoming:${name}` : 'incoming', JSON.stringify([{ id: 'queued' }])]]);
+  const storage = new Map([[name ? `edge1:${name}:incoming` : 'incoming', JSON.stringify([{ id: 'queued' }])]]);
   const navigation = [], writes = [];
   let parsed = 0;
   const world = {
@@ -13,11 +13,11 @@ function page({ name = 'ann', owner = 'ann', status = 200 } = {}) {
     document: { cookie: name ? `mydj_name=${name}` : '', addEventListener() {} },
     localStorage: { getItem: key => storage.get(key), removeItem: key => storage.delete(key), setItem: (key, value) => { writes.push(key); storage.set(key, value); } },
     location: { reload: () => navigation.push('reload'), replace: url => navigation.push(url) },
-    setInterval() {},
-    fetch: async url => url === '/api/tracks' ? {
+    setInterval() {}, setTimeout, clearTimeout, AbortController,
+    fetch: async url => url === '/api/me' ? { ok: true, json: async () => ({ name: name || null }) } : url === '/api/tracks' ? {
       status, ok: status === 200, headers: { get: key => key.toLowerCase() === 'x-mydj-user' ? owner : null },
       json: async () => { parsed++; return [{ id: 'new', youtube_id: 'queued', analysis: { camelot: '8A' } }]; },
-    } : { ok: true, json: async () => null },
+    } : { ok: true, headers: { get: () => name }, json: async () => null },
   };
   vm.createContext(world);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8'), world);
@@ -34,7 +34,7 @@ for (const cookie of ['mydj_name=bob', '']) {
     assert.deepEqual(p.navigation, []);
     assert.equal(p.run('tracks[0].id'), 'new');
     assert.equal(p.run('incoming.length'), 0);
-    assert(p.writes.includes('picked:ann'));
+    assert(p.writes.includes('edge1:ann:picked'));
   });
 }
 

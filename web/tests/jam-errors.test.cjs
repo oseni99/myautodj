@@ -7,12 +7,17 @@ const { test } = require('node:test');
 function jamLoader(fetch) {
   const jam = { code: 'shared', tracks: [{ id: 'song' }], songs: [{ id: 'song', by: 'Ada' }], now: null };
   const redirects = [];
-  const world = { API: '', window: { jam, jamCode: jam.code, jamSongs: jam.tracks, jamBy: new Map([['song', 'Ada']]) },
-    location: { replace: url => redirects.push(url) }, fetch };
+  const world = { window: { jam, jamCode: jam.code, jamSongs: jam.tracks, jamBy: new Map([['song', 'Ada']]) },
+    AudioContext: function () {}, navigator: {}, localStorage: { getItem() {} },
+    document: { addEventListener() {} }, setInterval() {}, setTimeout, clearTimeout, AbortController,
+    location: { replace: url => redirects.push(url), reload: () => redirects.push('reload') },
+    fetch: async url => url === '/api/me' ? { ok: true, json: async () => ({ name: 'ann' }) }
+      : url === '/api/tracks' ? { ok: true, headers: { get: () => 'ann' }, json: async () => [] }
+      : url === '/api/library/start' ? { ok: true } : (() => Promise.resolve(fetch()).then(r => ({ ...r, headers: { get: () => 'ann' } })))() };
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
-  const source = fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8');
-  vm.runInContext(source.slice(source.indexOf('async function loadJam()'), source.indexOf('// Not while the tab is hidden')), world);
-  return { world, jam, redirects };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8'), world);
+  return { world: { ...world, loadJam: world.loadTracks }, jam, redirects };
 }
 
 for (const failure of ['http', 'network', 'json']) {
@@ -47,12 +52,12 @@ test('jam refresh sends a signed-out page to sign-in', async () => {
   assert.equal(p.world.window.jamCode, 'shared');
 });
 
-test('with sign-in off (403), there is no jam and no trip to a sign-in page that cannot sign you in', async () => {
+test('a signed-in 403 preserves the existing jam instead of assuming local mode', async () => {
   const p = jamLoader(async () => ({ ok: false, status: 403 }));
   await p.world.loadJam();
   assert.deepEqual(p.redirects, []);
-  assert.equal(p.world.window.jam, null);
-  assert.equal(p.world.window.jamCode, undefined);
+  assert.equal(p.world.window.jam, p.jam);
+  assert.equal(p.world.window.jamCode, 'shared');
 });
 
 for (const outcome of ['http', 'network', 'accepted']) {
@@ -64,7 +69,8 @@ for (const outcome of ['http', 'network', 'accepted']) {
       toast: text => messages.push(text), refresh: () => refreshed++,
       fetch: async () => { if (outcome === 'network') throw new Error('offline');
         return { ok: outcome === 'accepted', status: outcome === 'accepted' ? 200 : 500, json: async () => ({ detail: 'Storage unavailable.' }) }; } };
-    vm.createContext(world);
+    world.accountFetch ??= (...args) => world.fetch(...args);
+  vm.createContext(world);
     const source = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     vm.runInContext(source.slice(source.indexOf('let endAsked ='), source.indexOf('$("jamShare").onclick')), world);
     await elements.get('jamEnd').onclick();

@@ -33,6 +33,7 @@ function searchBox() {
       return { ok: true, json: async () => [{ id: 'video', title: 'Song', labels: [], in_library: false }], headers: { get: () => null } };
     },
   };
+  world.accountFetch = (...args) => world.fetch(...args);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'youtube.js'), 'utf8'), world);
   return { world, downloads, polls, tick: () => tick(), search: () => element('ytForm').onsubmit({ preventDefault() {} }), add: () => element('ytResults').add(), html: () => element('ytResults').innerHTML };
 }

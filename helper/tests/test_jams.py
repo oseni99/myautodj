@@ -49,7 +49,7 @@ def test_strangers_and_guests_have_limits(server, jam):
     a, b, code = jam
     out = TestClient(server.app, base_url="https://testserver")
     r = out.get(f"/jam/{code}", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/login?next=/jam/{code}", "signed out: sign in first"
+    assert r.status_code == 401, "direct origin requests need an edge identity"
     assert out.post(f"/api/jams/{code}/songs", json={"id": "x"}).status_code == 401, "signed out can't add"
     c, _ = sign_up(server, "carl")
     assert c.get(f"/api/jams/{code}").status_code == 403, "signed in but never opened the link"
@@ -94,15 +94,6 @@ def test_a_jam_with_no_new_song_for_12_hours_ends_itself(server, jam, deleted):
     server._jams[code]["last_added"] = time.time() - 13 * 3600
     assert b.get(f"/api/jams/{code}").status_code == 404
     assert a.get("/api/jams/mine").json() is None and deleted == [tid]
-
-
-def test_sign_in_only_goes_back_to_a_jam(server, deleted):
-    sign_up(server, "ann")
-    c = TestClient(server.app, base_url="https://testserver")
-    for asked, went in [("/jam/k7m2qx", "/jam/k7m2qx"), ("", "/"), ("https://evil.example", "/"),
-                        ("//evil.example", "/"), ("/jam/../api/x", "/"), ("/jam/k7m2qx/../../x", "/")]:
-        r = c.post("/api/login", json={"name": "ann", "password": "secret1", "next": asked})
-        assert r.json()["next"] == went, f"next={asked!r}"
 
 
 def test_same_video_can_be_queued_for_library_and_jam(server, jam, monkeypatch):

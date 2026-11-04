@@ -13,7 +13,9 @@ for (const status of ['removed', 'downloading', 'error', 'submitting']) {
       yt: {}, code: 'shared', query: () => 'Song', drawYt() {}, drawLibrary() {},
       fetch: async () => ({ ok: true, json: async () => [{ id: 'video', in_library: false }], headers: { get: () => null } }),
     };
-    vm.createContext(world);
+    world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
+  vm.createContext(world);
     vm.runInContext(source.slice(source.indexOf('const added ='), source.indexOf('let toastTimer')), world);
     vm.runInContext(source.slice(source.indexOf('async function findOnYouTube()'), source.indexOf('async function addFromYouTube')), world);
     await world.findOnYouTube();
@@ -35,7 +37,9 @@ for (const outcome of ['http', 'network', 'ended', 'accepted']) {
           json: async () => ({ detail: outcome === 'ended' ? 'This jam has ended.' : 'Not Found' }) };
       },
     };
-    vm.createContext(world);
+    world.libraryState ??= 'ready'; world.jamState ??= 'ready';
+  world.accountFetch ??= (...args) => world.fetch(...args);
+  vm.createContext(world);
     vm.runInContext(source.slice(source.indexOf('$("library").onclick'), source.indexOf('// Not while the tab is hidden')), world);
     await element.onclick({ target: { closest: () => button } });
     assert.equal(messages.some(message => message.startsWith('Added')), outcome === 'accepted');

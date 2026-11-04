@@ -20,3 +20,12 @@ cloud/*cookies*.txt
 # Keys and passwords (R2 and others); never commit
 *.env
 .env
+
+# Local edge runtime and generated deployment assets
+.wrangler/
+node_modules/
+cloud/edge/public/
+.dev.vars
+
+# Private production account backups
+.release-backups/

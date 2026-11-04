@@ -20,6 +20,7 @@ function joinBox(found) {
     jamName: host => `${host[0].toUpperCase()}${host.slice(1)}'s jam`,
     fetch: async () => ({ ok: found, json: async () => ({ host: 'ada' }) }),
   };
+  world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('// The result stays until you type again'), html.indexOf('let endAsked')), world);

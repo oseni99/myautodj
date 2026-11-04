@@ -184,3 +184,5 @@ svg { flex-shrink: 0; }
   transition: transform 300ms var(--out), opacity 300ms var(--out); }
 @starting-style { #resumeHint { opacity: 0; transform: translateY(16px) scale(0.97); } }
 @media (prefers-reduced-motion: reduce) { #resumeHint { transition: opacity 200ms ease; } @starting-style { #resumeHint { transform: none; } } }
+
+#libraryStatus { display: flex; align-items: center; gap: 16px; padding: 16px 0; }

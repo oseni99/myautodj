@@ -12,7 +12,7 @@
     const id = ++searchId;
     $("ytResults").innerHTML = "<p class=muted>Searching…</p>";
     try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
+      const res = await accountFetch(`/api/youtube/search?q=${encodeURIComponent(q)}${jam ? `&jam=${encodeURIComponent(jam)}` : ""}`);
       if (!res.ok) {
         const error = await res.json();
         if (id === searchId && jam === (window.jamCode ?? "")) $("ytResults").innerHTML = `<p class=err>${esc(error.detail ?? "Search failed.")}</p>`;
@@ -71,7 +71,7 @@
 
   async function add(id) {
     const r = results.find(x => x.id === id), jam = window.jamCode ?? "";
-    state[key(id, jam)] = await (await fetch("/api/youtube/download", {
+    state[key(id, jam)] = await (await accountFetch("/api/youtube/download", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, title: r?.title ?? "", jam }),
     })).json();
@@ -82,7 +82,7 @@
   setInterval(async () => {
     const jams = new Set(Object.values(state).filter(s => ["queued", "finding", "downloading", "saving"].includes(s.status)).map(s => s.jam));
     for (const jam of jams)
-      for (const s of await (await fetch(`/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json()) state[key(s.id, jam)] = s;
+      for (const s of await (await accountFetch(`/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json()) state[key(s.id, jam)] = s;
     render();
   }, 1000);
 })();
