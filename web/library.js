@@ -76,6 +76,22 @@ const inMix = t => {
 };
 const savePicks = () => { if (!identityVerified) return; try { localStorage.setItem(PICKED, JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 
+// The last library this phone saw for this account, shown dimmed and read-only while the app wakes
+// (row 10 in docs/decisions.md). Only what the list and the set summary draw.
+const slim = t => ({ id: t.id, title: t.title, youtube_id: t.youtube_id, youtube_ids: t.youtube_ids, status: t.status,
+  stem_seconds: t.stem_seconds, analysis: t.analysis && { camelot: t.analysis.camelot, duration: t.analysis.duration } });
+let rememberedSaved = "";
+function saveRemembered() {
+  const text = JSON.stringify(tracks.map(slim));
+  if (text === rememberedSaved) return;
+  rememberedSaved = text;
+  try { localStorage.setItem(storeKey("library"), text); } catch {}
+}
+function rememberedLibrary() {
+  try { const list = JSON.parse(localStorage.getItem(storeKey("library")) || "null"); return Array.isArray(list) && list.length ? list : null; }
+  catch { return null; }
+}
+
 // Adopt both responses together so a failed jam lookup cannot submit a saved library queue.
 let loadingTracks = null, startedLibrary = false;
 function ownedResponse(r) {
@@ -104,6 +120,10 @@ function loadTracks() {
   loadingTracks = (async () => {
     try {
       await identityReady;
+      if (libraryState !== "ready" && !tracks.length) {
+        const remembered = rememberedLibrary();
+        if (remembered) { tracks = remembered; window.showRemembered?.(); }
+      }
       if (!startedLibrary) {
         startedLibrary = true;
         boundedFetch(API + "/api/library/start", { method: "POST" }).catch(() => {});
@@ -115,6 +135,7 @@ function loadTracks() {
       const nextTracks = await r.json();
       if (!Array.isArray(nextTracks)) throw new Error("Invalid library");
       tracks = nextTracks;
+      saveRemembered();
       adoptJam(hosted.jam);
       libraryStatus("ready");
       const joined = tracks.filter(t => plannable(t) && incoming.some(i => youtubeIds(t).includes(i.id)));

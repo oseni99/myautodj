@@ -140,6 +140,9 @@ svg { flex-shrink: 0; }
   .row { transition: opacity 150ms ease; }
   #toast, #toast.out { transform: none; }
   .wave .playhead, .wave .lane i, .bar div, .ring .fill, .pop { transition: none; }
+  .ph, .wake-bar span { animation: none; }
+  .wake-bar span { transform: scaleX(0.3); }
+  .view { transition: none; }
   .landed { animation: none; }
 }
 
@@ -186,3 +189,20 @@ svg { flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { #resumeHint { transition: opacity 200ms ease; } @starting-style { #resumeHint { transform: none; } } }
 
 #libraryStatus { display: flex; align-items: center; gap: 16px; padding: 16px 0; }
+/* row 10: while the library loads, placeholders shaped like the screen, or your last library dimmed */
+#libraryStatus .status-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.wake-bar { display: block; height: 2px; border-radius: 2px; background: var(--s2); overflow: hidden; }
+.wake-bar span { display: block; height: 100%; background: var(--accent); transform-origin: left; animation: wake 20s var(--out) forwards; }
+@keyframes wake { from { transform: scaleX(0); } to { transform: scaleX(0.9); } }  /* never full by itself */
+.ph { display: block; flex-shrink: 0; border-radius: 4px; background: var(--s2); animation: breathe 1400ms var(--inout) infinite alternate; }
+@keyframes breathe { to { opacity: 0.45; } }
+.ph-block { display: none; }
+body.waking .ph-block { display: flex; }
+/* nobody knows yet whether the library is empty, so no empty state either */
+body.waking #nowTitle, body.waking #nowArtist, body.waking #libCount, body.waking #songs, body.waking #newFriend, body.waking #libHint { display: none; }
+.ph-title { flex-direction: column; gap: 12px; padding-top: 32px; }
+.ph-rows { flex-direction: column; list-style: none; margin: 0; padding: 8px 0 0; }
+.ph-rows li { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.ph-rows li > span:last-child { display: flex; flex-direction: column; gap: 8px; }
+.view { transition: opacity 250ms var(--out); }
+body.remembered .view { opacity: 0.5; }

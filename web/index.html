@@ -25,11 +25,12 @@
 </header>
 
 <main>
-  <div id="libraryStatus" role="status" aria-live="polite"><p class="sub" id="libraryStatusText">Loading your library…</p><button class="btn small" id="libraryRetry" hidden>Retry</button></div>
+  <div id="libraryStatus" role="status" aria-live="polite"><div class="status-text"><p class="sub" id="libraryStatusText">Getting your library ready.</p><span class="wake-bar" id="wakeBar" aria-hidden="true"><span></span></span></div><button class="btn small" id="libraryRetry" hidden>Retry</button></div>
   <!-- Mix -->
   <section class="view" id="vMix" aria-label="Mix">
     <h1 id="nowTitle">Your mix</h1>
     <p id="nowArtist"></p>
+    <div class="ph-block ph-title" aria-hidden="true"><span class="ph" style="width: 248px; height: 40px; border-radius: 8px"></span><span class="ph" style="width: 176px; height: 40px; border-radius: 8px"></span><span class="ph" style="width: 280px; height: 16px; margin-top: 8px"></span></div>
     <figure class="wave" id="strip" aria-hidden="true" hidden>
       <div class="bars">
         <div class="lane a" id="waveA"></div>
@@ -72,7 +73,7 @@
     <div class="head">
       <h1>Library</h1>
       <div style="display: flex; align-items: center; gap: 12px">
-        <span class="sub num" id="libCount"></span>
+        <span class="sub num" id="libCount"></span><span class="ph ph-block" aria-hidden="true" style="width: 88px; height: 12px"></span>
         <button class="btn" id="libEdit">Edit</button>
       </div>
     </div>
@@ -104,6 +105,7 @@
       <ul class="list" id="onWay" aria-live="polite"></ul>
     </div>
     <ul class="list" id="songs" style="padding-top: 8px"></ul>
+    <ul class="ph-block ph-rows" aria-hidden="true"><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 150px; height: 14px"></span><span class="ph" style="width: 88px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 112px; height: 14px"></span><span class="ph" style="width: 132px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 176px; height: 14px"></span><span class="ph" style="width: 72px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 96px; height: 14px"></span><span class="ph" style="width: 104px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 140px; height: 14px"></span><span class="ph" style="width: 80px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 120px; height: 14px"></span><span class="ph" style="width: 116px; height: 12px"></span></span></li><li><span class="ph" style="width: 24px; height: 24px"></span><span><span class="ph" style="width: 164px; height: 14px"></span><span class="ph" style="width: 96px; height: 12px"></span></span></li></ul>
     <div id="libFind" style="padding-top: 16px" hidden>
       <p class="num" id="libNone" style="color: var(--soft); padding-bottom: 12px"></p>
       <button class="btn main" id="libYt"></button>
@@ -304,6 +306,7 @@ $("logout").onclick = async () => {
   try {
     const response = await fetch(API + "/api/logout", { method: "POST" });
     if (!response.ok) throw new Error();
+    try { localStorage.removeItem(storeKey("library")); } catch {}  // a shared phone keeps no one's list
     location.replace("/login");
   } catch { toast("Couldn't sign out. Try again."); }
 };
@@ -984,12 +987,26 @@ async function refresh() {
   offerResume();  // once the songs are in, so the set can be found
 }
 const gatedControls = new Map([...document.querySelectorAll(".view button, .view input, .view select")].map(el => [el, el.disabled]));
+// While the library loads: the songs this phone remembers, dimmed (window.showRemembered), or placeholders.
+let remembering = false;
 window.drawLibraryStatus = state => {
   $("libraryStatus").hidden = state === "ready";
-  $("libraryStatusText").textContent = state === "failed" ? "Couldn't load your library." : "Loading your library…";
+  $("libraryStatusText").textContent = state === "failed" ? "Couldn't load your library."
+    : remembering ? "Showing your songs from last time. Getting them ready." : "Getting your library ready.";
+  $("wakeBar").hidden = state === "failed";
+  document.body.classList.toggle("waking", state !== "ready" && !remembering);
+  document.body.classList.toggle("remembered", state !== "ready" && remembering);
   $("libraryRetry").hidden = state !== "failed";
   for (const view of document.querySelectorAll(".view")) view.inert = state !== "ready";
   for (const [el, disabled] of gatedControls) el.disabled = state !== "ready" || disabled;
+};
+window.showRemembered = () => {
+  remembering = true;
+  window.drawLibraryStatus(libraryState);
+  drawLibrary();
+  const songs = tracks.filter(t => plannable(t) && !excluded.has(t.id)), n = songs.length;
+  $("nowTitle").textContent = n ? "Ready to mix" : "Nothing in the set yet";
+  $("nowArtist").textContent = n ? `${plural(n, "song")} in tonight's set, about ${plural(minutes(songs), "minute")}.` : "Tick songs in your library to build tonight's set.";
 };
 $("libraryRetry").onclick = retryLibrary;
 for (const el of document.querySelectorAll(".view *, #mixPlay, #mixPause, #mixSkip, #mixStop")) {

@@ -36,7 +36,7 @@ test('session verification precedes all account storage and backend requests des
   assert.equal(p.run('incoming.length'), 0);
   verify(response({ name: 'ann' }));
   assert.equal(await loading, true);
-  assert.deepEqual(p.reads, ['edge1:ann:incoming', 'edge1:ann:picked']);
+  assert.deepEqual(p.reads, ['edge1:ann:incoming', 'edge1:ann:picked', 'edge1:ann:library'], 'the remembered library is read only after verification, in the account namespace');
   assert.equal(p.run('storeKey("resume")'), 'edge1:ann:resume');
   assert.equal(p.run('tracks[0].id'), 'song');
   assert.equal(p.run('incoming.length'), 0);
@@ -51,11 +51,11 @@ test('a fresh edge account ignores discarded account state and another account n
   assert.equal(await p.world.loadTracks(), true);
   assert.equal(p.run('incoming.length'), 0);
   assert.equal(p.run('inMix(tracks[0])'), false);
-  assert.deepEqual(p.reads, ['edge1:ann:incoming', 'edge1:ann:picked']);
-  assert.deepEqual(p.writes, []);
+  assert.deepEqual(p.reads, ['edge1:ann:incoming', 'edge1:ann:picked', 'edge1:ann:library']);
+  assert.deepEqual(p.writes, ['edge1:ann:library'], 'only the loaded library is remembered, under this account');
   p.world.window.addIncoming([{ id: 'new' }]);
   p.run('savePicks()');
-  assert.deepEqual(p.writes, ['edge1:ann:incoming', 'edge1:ann:picked']);
+  assert.deepEqual(p.writes, ['edge1:ann:library', 'edge1:ann:incoming', 'edge1:ann:picked']);
 });
 
 test('failed hosted jam lookup keeps saved queue untouched, stops polling and recovers only on Retry', async () => {
@@ -296,7 +296,7 @@ test('a guest mutation uses its verified account and rejects a changed session',
 test('successful polling keeps an already enabled jam join button enabled', () => {
   const controls = [{ disabled: true }], views = [{ inert: true }], elements = new Map();
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const world = { libraryState: 'loading', document: { querySelectorAll: selector => selector === '.view' ? views : controls },
+  const world = { libraryState: 'loading', document: { body: { classList: { toggle() {} } }, querySelectorAll: selector => selector === '.view' ? views : controls },
     $: id => { if (!elements.has(id)) elements.set(id, {}); return elements.get(id); },
   };
   world.window = world;
@@ -319,4 +319,63 @@ test('all queued video aliases join the same track and leave the saved incoming 
   assert.equal(await p.world.loadTracks(), true);
   assert.deepEqual(JSON.parse(p.run('JSON.stringify(incoming)')), [{ id: 'other' }]);
   assert.equal(p.run('inMix(tracks[0])'), true);
+});
+
+// Row 10: while the app wakes, this phone's last copy of your library shows, read-only, until the live one arrives.
+test('a returning visit shows the remembered library at once, then the live one replaces it', async () => {
+  let release;
+  const remembered = [{ id: 'old', title: 'Remembered song', analysis: { camelot: '8A' } }];
+  const storage = new Map([['edge1:ann:library', JSON.stringify(remembered)], ['edge1:bob:library', '[{"id":"bobs"}]']]);
+  const p = page(url => url === '/api/tracks' ? new Promise(r => { release = r; }) : normal(url), { storage });
+  let shown = 0;
+  p.world.window.showRemembered = () => { shown++; };
+  const loading = p.world.loadTracks();
+  for (let i = 0; i < 5 && !release; i++) await settle();
+  assert.equal(shown, 1, 'shown while Modal is still starting');
+  assert.equal(p.run('tracks[0].id'), 'old', "this account's songs, never bob's");
+  assert.equal(p.run('libraryState'), 'loading', 'and still read-only');
+  release(response([{ id: 'song', youtube_id: 'queued', analysis: { camelot: '8A', beats: [1, 2, 3] } }]));
+  assert.equal(await loading, true);
+  assert.equal(p.run('tracks[0].id'), 'song', 'the live library replaces it');
+  assert.equal(p.run('JSON.parse(rememberedSaved)[0].analysis.beats'), undefined, 'the copy kept is slim');
+});
+
+test('with nothing remembered, nothing is shown early', async () => {
+  const p = page(normal, { storage: new Map() });
+  let shown = 0;
+  p.world.window.showRemembered = () => { shown++; };
+  assert.equal(await p.world.loadTracks(), true);
+  assert.equal(shown, 0, 'the placeholders stay until the real library');
+});
+
+test('the status line and page state follow what is on screen while loading', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), elements = new Map(), classes = {};
+  const world = { libraryState: 'loading', document: { body: { classList: { toggle: (c, on) => { classes[c] = on; } } }, querySelectorAll: () => [] },
+    $: id => { if (!elements.has(id)) elements.set(id, {}); return elements.get(id); },
+    tracks: [{ id: 'a', analysis: { camelot: '8A', duration: 200 } }], excluded: new Set(), plannable: t => !!t.analysis?.camelot,
+    drawLibrary() {}, plural: (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, minutes: () => 3 };
+  world.window = world;
+  vm.createContext(world);
+  vm.runInContext(html.slice(html.indexOf('const gatedControls ='), html.indexOf('$("libraryRetry").onclick')), world);
+  world.drawLibraryStatus('loading');
+  assert.equal(world.$('libraryStatusText').textContent, 'Getting your library ready.');
+  assert.deepEqual(classes, { waking: true, remembered: false });
+  world.showRemembered();
+  assert.equal(world.$('libraryStatusText').textContent, 'Showing your songs from last time. Getting them ready.');
+  assert.deepEqual(classes, { waking: false, remembered: true });
+  assert.equal(world.$('nowTitle').textContent, 'Ready to mix');
+  world.drawLibraryStatus('failed');
+  assert.equal(world.$('wakeBar').hidden, true);
+  world.drawLibraryStatus('ready');
+  assert.deepEqual(classes, { waking: false, remembered: false });
+});
+
+test('logging out forgets the remembered library on this phone', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), removed = [], handlers = {};
+  const world = { API: '', fetch: async () => ({ ok: true }), location: { replace() {} }, toast() {}, storeKey: k => `edge1:ann:${k}`,
+    localStorage: { removeItem: k => removed.push(k) }, $: id => (handlers[id] ??= {}) };
+  vm.createContext(world);
+  vm.runInContext(html.slice(html.indexOf('$("logout").onclick'), html.indexOf('// ---------- mix ----------')), world);
+  await world.$('logout').onclick();
+  assert.deepEqual(removed, ['edge1:ann:library']);
 });
