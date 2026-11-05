@@ -29,3 +29,6 @@ cloud/edge/public/
 
 # Private production account backups
 .release-backups/
+
+# Output of an old download test (cloud/phase0.py)
+cloud/phase0-results.jsonl
