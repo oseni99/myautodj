@@ -4,7 +4,7 @@ The local implementation uses Cloudflare Workers and D1 for accounts and session
 
 New accounts use one fixed salted scrypt format, N=512, r=8, p=1. There is no password recovery, account import, old-password verifier or conversion flow. The old test account must be cleared as part of a coordinated production switch, not converted.
 
-Names in `MYDJ_ADMINS` are reserved from public signup. Provision the owner's account privately in D1; existing admin accounts can use normal sign-in.
+Names in `MYDJ_ADMINS` are reserved from public signup. It is a Worker secret (`npx wrangler secret put MYDJ_ADMINS`), so the public repository doesn't name the admin account. Provision the owner's account privately in D1; existing admin accounts can use normal sign-in.
 
 ## Current verification
 

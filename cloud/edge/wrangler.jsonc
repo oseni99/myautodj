@@ -10,5 +10,5 @@
     {"name": "AUTH_LIMITER", "namespace_id": "73110311", "simple": {"limit": 10, "period": 60}},
     {"name": "WAKE_LIMITER", "namespace_id": "73110312", "simple": {"limit": 2, "period": 60}}
   ],
-  "vars": {"MODAL_ORIGIN": "https://oseni99--mydj-web-web.us-east.modal.run", "MYDJ_ADMINS": "exampleadmin", "SIGNUPS_ENABLED": "true"}
+  "vars": {"MODAL_ORIGIN": "https://oseni99--mydj-web-web.us-east.modal.run", "SIGNUPS_ENABLED": "true"}
 }

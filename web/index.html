@@ -340,7 +340,7 @@ $("bStop").onclick = () => { clearFirstPlay(); $("mixStop").click(); drawLibrary
 const setOrder = () => window.mixSetlist?.().order ?? [];
 const minutes = songs => Math.max(1, Math.round(songs.reduce((s, t) => s + playable(t), 0) / 60));
 
-// The Mix screen's waveform (row 9 in docs/decisions.md): each song's loudness along its length, from
+// The Mix screen's waveform: each song's loudness along its length, from
 // /api/tracks/<id>/peaks. The played part turns pink; the next song shows in lilac under the mix zone.
 const BARS = 57, peaksOf = new Map();
 const peaks = id => {
@@ -715,7 +715,7 @@ function drawLibrary() {
     }).join(""));
   }
 
-  // On their way: songs downloading or getting ready, until you can use them (row 8 in docs/decisions.md).
+  // On their way: songs downloading or getting ready, until you can use them.
   // Then they land in your songs below.
   const usable = t => jam ? t.status === "ready" : plannable(t);
   const coming = incoming.filter(i => !tracks.some(t => youtubeIds(t).includes(i.id)));

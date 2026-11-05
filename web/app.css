@@ -1,4 +1,4 @@
-/* The app's look (row 6 in docs/decisions.md), shared by the app, the jam page and sign-in. */
+/* The app's look, shared by the app, the jam page and sign-in. */
 :root {
   --bg: #181818; --s1: #1F1F1F; --s2: #272727; --s3: #313131;
   --text: #F5F5F5; --text2: #B3B3B3; --text3: #8C8C8C; --soft: #D9D9D9;

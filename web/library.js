@@ -76,8 +76,8 @@ const inMix = t => {
 };
 const savePicks = () => { if (!identityVerified) return; try { localStorage.setItem(PICKED, JSON.stringify([...seen].filter(id => !excluded.has(id)))); } catch {} };
 
-// The last library this phone saw for this account, shown dimmed and read-only while the app wakes
-// (row 10 in docs/decisions.md). Only what the list and the set summary draw.
+// The last library this phone saw for this account, shown dimmed and read-only while the app wakes.
+// Only what the list and the set summary draw.
 const slim = t => ({ id: t.id, title: t.title, youtube_id: t.youtube_id, youtube_ids: t.youtube_ids, status: t.status,
   stem_seconds: t.stem_seconds, analysis: t.analysis && { camelot: t.analysis.camelot, duration: t.analysis.duration } });
 let rememberedSaved = "";
