@@ -135,3 +135,16 @@ test('build keeps old script bytes through repeated builds of the next release',
   }
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('backend requests carry the Modal proxy key, and fail closed without it',async()=>{
+ const sent=[],realFetch=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{sent.push(init.headers);return new Response('[]');};
+ try{
+  const env={DB,MYDJ_KEY:'test-key',MODAL_ORIGIN:'https://backend.test',MODAL_KEY:'wk-test',MODAL_SECRET:'ws-test'};
+  const forged={Cookie:cookie,'Modal-Key':'wk-forged','Modal-Secret':'ws-forged'};
+  assert.equal((await worker.fetch(new Request('https://dj.test/api/tracks',{headers:forged}),env)).status,200);
+  assert.equal(sent[0].get('Modal-Key'),'wk-test');assert.equal(sent[0].get('Modal-Secret'),'ws-test');
+  const missing=await worker.fetch(new Request('https://dj.test/api/tracks',{headers:{Cookie:cookie}}),{...env,MODAL_SECRET:''});
+  assert.equal(missing.status,503);assert.equal(sent.length,1,'no request leaves without the key');
+ }finally{globalThis.fetch=realFetch;}
+});

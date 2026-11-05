@@ -43,7 +43,9 @@ app = modal.App("mydj-web", image=image, secrets=[
 # Pending downloads are saved in R2 before acknowledgement and resumed at startup.
 @app.function(cpu=1, memory=2048, max_containers=1, scaledown_window=20 * 60, timeout=600)
 @modal.concurrent(max_inputs=100)
-@modal.asgi_app()
+# Modal itself refuses a request without the Worker's proxy key (Modal-Key/Modal-Secret), before any
+# container starts: an unsigned request to the modal.run address used to wake the app just to be refused.
+@modal.asgi_app(requires_proxy_auth=True)
 def web():
     import server
     return server.app

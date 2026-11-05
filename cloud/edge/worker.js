@@ -3,9 +3,13 @@ import {assertion} from './identity.js';
 
 async function proxy(request, env, name, purpose = 'user') {
   const origin = new URL(env.MODAL_ORIGIN);
-  if (origin.protocol !== 'https:' && !(env.LOCAL_TEST === 'true' && origin.hostname === '127.0.0.1')) throw new Error('Invalid backend origin.');
+  const local = env.LOCAL_TEST === 'true' && origin.hostname === '127.0.0.1';
+  if (origin.protocol !== 'https:' && !local) throw new Error('Invalid backend origin.');
+  // Modal refuses requests without its proxy key before starting a container (cloud/web.py).
+  if (!local && !(env.MODAL_KEY && env.MODAL_SECRET)) throw new Error('Backend proxy key is not configured.');
   const url = new URL(request.url), headers = new Headers(request.headers);
-  headers.delete('host'); headers.delete('Cookie'); headers.delete('X-Mydj-Identity');
+  headers.delete('host'); headers.delete('Cookie'); headers.delete('X-Mydj-Identity'); headers.delete('Modal-Key'); headers.delete('Modal-Secret');
+  if (env.MODAL_KEY) { headers.set('Modal-Key', env.MODAL_KEY); headers.set('Modal-Secret', env.MODAL_SECRET); }
   headers.set('X-Mydj-Identity', await assertion(env, request, name, purpose));
   const response = await fetch(origin.origin + url.pathname + url.search, {
     method: request.method, headers, body: request.body, redirect: 'manual', signal: AbortSignal.timeout(90000),

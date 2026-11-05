@@ -57,6 +57,19 @@ Deploy compatible Worker and Modal code together. Old browser cookies cannot aut
 
 Production switched on 2026-11-04 UTC. All four legacy accounts and their memberships were reset after an explicit approval and private backup. Signup is enabled at https://dj.cmdsocialapp.com. Audio remains intact and unassigned. See [the release record](../../.audit/production-release.md).
 
+## Modal's proxy key
+
+Modal refuses any request without the Worker's proxy key (`requires_proxy_auth=True` in `cloud/web.py`), at its own front door, before a container starts. Without it, a request straight to the modal.run address woke the web app for about 20 minutes just to be refused. The Worker sends the key on every backend request (`MODAL_KEY`, `MODAL_SECRET`), replaces any the browser sent, and fails closed without it.
+
+Switch on in this order, so the site never breaks:
+
+1. In Modal, Settings, Proxy Auth Tokens: create a token. It shows an id (`wk-…`) and a secret (`ws-…`).
+2. From this directory: `npx wrangler secret put MODAL_KEY`, then `npx wrangler secret put MODAL_SECRET`, pasting each.
+3. Deploy the Worker. Modal ignores the key until step 4.
+4. Deploy Modal: `helper/.venv/bin/modal deploy cloud/web.py`.
+
+Then a request to the modal.run address with no key answers 401 at once, and the site works as before.
+
 ## How identity works
 
 D1 stores usernames, salted password hashes and session-token digests. The browser receives a random session token in a Secure, HttpOnly, SameSite=Lax cookie for 30 days. Logout deletes the token record. Expired sessions are refused and pruned on successful sign-in. The readable username cookie is only a label.
