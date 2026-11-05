@@ -10,7 +10,7 @@ Names in `MYDJ_ADMINS` are reserved from public signup. It is a Worker secret (`
 
 Local checks cover fresh registration and login with the backend stopped, unique usernames during concurrent signup, logout revocation, signed backend identities, empty libraries and backend restart. Browser-logic tests cover login timeouts, service errors and storage isolation.
 
-The earlier hash benchmark measured 0.55 to 0.60 ms CPU locally. This is not a measurement of complete sign-in on Cloudflare. The isolated Cloudflare test passed through the connected MCP. Successful login used 3 ms median CPU, with a 7 ms recorded maximum. All 110 HTTP checks passed, and 108 CPU log records were returned. Temporary test resources were deleted. Real accounts and production audio were untouched. See [the cloud test report](../../.audit/cloud-signin-check.md).
+The earlier hash benchmark measured 0.55 to 0.60 ms CPU locally. This is not a measurement of complete sign-in on Cloudflare. The isolated Cloudflare test passed through the connected MCP. Successful login used 3 ms median CPU, with a 7 ms recorded maximum. All 110 HTTP checks passed, and 108 CPU log records were returned. Temporary test resources were deleted. Real accounts and production audio were untouched.
 
 ## Run locally
 
@@ -55,7 +55,7 @@ Set the same `MYDJ_KEY` secret on Worker and Modal. The Worker uses this key to 
 
 Deploy compatible Worker and Modal code together. Old browser cookies cannot authenticate the new Worker or direct Modal requests. New registrations start with an empty library, including the first account. Check login, library retry, logout, jam links and administrator access before reopening signup.
 
-Production switched on 2026-11-04 UTC. All four legacy accounts and their memberships were reset after an explicit approval and private backup. Signup is enabled at https://dj.cmdsocialapp.com. Audio remains intact and unassigned. See [the release record](../../.audit/production-release.md).
+Production switched on 2026-11-04 UTC. All four legacy accounts and their memberships were reset after an explicit approval and private backup. Signup is enabled at https://dj.cmdsocialapp.com. Audio remains intact and unassigned.
 
 ## Modal's proxy key
 
