@@ -123,7 +123,7 @@ def test_selected_upload_cannot_restore_a_deleted_song(storage, monkeypatch):
     monkeypatch.setattr(storage, "_s3", s3, raising=False)
     files = song_files(storage.DATA, "a")
     selected, release, finished = threading.Event(), threading.Event(), threading.Event()
-    sending = threading.Lock()
+    sending = threading.RLock()
 
     class Sending:
         def __enter__(self):
@@ -212,3 +212,89 @@ def test_partial_bucket_delete_keeps_local_files_and_can_be_retried(storage, mon
     storage.delete("a", storage.DATA / "a" / "original.opus")
     assert not (storage.DATA / "a").exists()
     assert not any(k.startswith(("tracks/a/", "renders/a/")) for k in s3.objects)
+
+
+def test_direct_metadata_save_waits_for_an_older_background_upload(storage, monkeypatch):
+    import json
+    path = storage.DATA / 'song' / 'meta.json'
+    path.parent.mkdir()
+    path.write_text('{"genre":"old"}')
+    started, attempted, release, finished = (threading.Event() for _ in range(4))
+    lock, objects, overlaps, errors = threading.RLock(), {}, [], []
+    class Sending:
+        def __enter__(self):
+            if threading.current_thread() is writer:
+                attempted.set()
+            lock.acquire()
+        def __exit__(self, *args):
+            lock.release()
+    class S3:
+        def put_object(self, **kwargs):
+            if threading.current_thread() is uploader:
+                started.set()
+                assert release.wait(5)
+                objects[kwargs['Key']] = kwargs['Body']
+                finished.set()
+            else:
+                overlaps.append(not finished.is_set())
+                attempted.set()
+                objects[kwargs['Key']] = kwargs['Body']
+    class Stop(BaseException):
+        pass
+    def wait(predicate):
+        if finished.is_set():
+            raise Stop
+        assert predicate()
+    def upload():
+        try:
+            storage._uploader()
+        except Stop:
+            pass
+        except BaseException as error:
+            errors.append(error)
+    def save():
+        try:
+            storage.put(path)
+        except BaseException as error:
+            errors.append(error)
+    monkeypatch.setattr(storage, '_s3', S3(), raising=False)
+    monkeypatch.setattr(storage, '_sending', Sending())
+    monkeypatch.setattr(storage._pending_cv, 'wait_for', wait)
+    storage.put_later(path)
+    uploader, writer = threading.Thread(target=upload), threading.Thread(target=save)
+    uploader.start()
+    try:
+        assert started.wait(5)
+        path.write_text('{"genre":"new"}')
+        storage.put_later(path)
+        writer.start()
+        assert attempted.wait(5)
+    finally:
+        release.set()
+        uploader.join(5)
+        if writer.ident is not None:
+            writer.join(5)
+    assert not uploader.is_alive() and not writer.is_alive() and not errors
+    assert overlaps == [False], 'new metadata upload overlapped the older network write'
+    assert json.loads(objects['tracks/song/meta.json'])['genre'] == 'new'
+    assert not storage._pending
+
+
+def test_failed_direct_metadata_upload_keeps_the_queued_update_for_retry(storage, monkeypatch):
+    path = storage.DATA / 'song' / 'meta.json'
+    path.parent.mkdir()
+    path.write_text('{"genre":"new"}')
+    storage.put_later(path)
+    class Failing:
+        def put_object(self, **kwargs):
+            raise OSError('temporary upload failure')
+    monkeypatch.setattr(storage, '_s3', Failing(), raising=False)
+    with pytest.raises(OSError, match='temporary upload failure'):
+        storage.put(path)
+    assert path in storage._pending, 'a failed direct save must not discard the pending newer metadata'
+
+    remote = FakeS3({})
+    monkeypatch.setattr(storage, '_s3', remote)
+    storage.put(path)
+    assert remote.objects[storage.key(path)] == path.stat().st_size
+    assert path not in storage._pending

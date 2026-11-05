@@ -227,3 +227,129 @@ def test_music_results_are_not_replaced_by_videos_when_the_title_rank_is_low(mon
     monkeypatch.setattr(youtube, "YTMusic", Music)
     ids = [r["id"] for r in youtube.search("Davido Risky")]
     assert ids == ["otherSong01"]
+
+
+@pytest.mark.parametrize('music_title,music_artist,music_duration', [
+    ('FIA', 'Davido', 215),
+    ('FIA', 'Davido', 270),
+    ('Risky', 'Another Artist', 270),
+    ('Risky', 'Davido', 215),
+])
+def test_playlist_falls_back_when_music_does_not_match_the_requested_song(monkeypatch, music_title, music_artist, music_duration):
+    class Music:
+        def search(self, *args, **kwargs):
+            return [{'videoId': 'otherSong01', 'title': music_title, 'duration_seconds': music_duration,
+                     'artists': [{'name': music_artist}]}]
+    class MatchingVideo(Videos):
+        def extract_info(self, url, download):
+            return {'entries': [{'id': 'rightSong01', 'title': 'Davido - Risky (Official Audio)',
+                                 'channel': 'DavidoVEVO', 'duration': 270}]}
+    monkeypatch.setattr(youtube, 'YTMusic', Music)
+    monkeypatch.setattr(youtube, 'YoutubeDL', MatchingVideo)
+    results, note = youtube.match_playlist('Spotify', 'My playlist', [
+        {'title': 'Risky', 'artists': 'Davido', 'duration': 270}], False)
+    assert [result['id'] for result in results] == ['rightSong01']
+    assert note['matched'] == 1 and note['skipped'] == 0
+
+
+def test_playlist_keeps_a_matching_music_song_without_video_search(monkeypatch):
+    class Music:
+        def search(self, *args, **kwargs):
+            return [{'videoId': 'rightSong01', 'title': 'Risky', 'duration_seconds': 270,
+                     'artists': [{'name': 'Davido'}, {'name': 'Popcaan'}]}]
+    monkeypatch.setattr(youtube, 'YTMusic', Music)
+    monkeypatch.setattr(youtube, 'YoutubeDL', lambda opts: pytest.fail('matching Music song reached video search'))
+    results, note = youtube.match_playlist('Apple Music', 'My playlist', [
+        {'title': 'Risky', 'artists': 'Davido, Popcaan', 'duration': 270}], False)
+    assert [result['id'] for result in results] == ['rightSong01']
+    assert note['matched'] == 1
+
+
+def test_playlist_skips_the_entry_if_neither_source_has_a_matching_song(monkeypatch):
+    class Music:
+        def search(self, *args, **kwargs):
+            return [{'videoId': 'otherSong01', 'title': 'FIA', 'duration_seconds': 270,
+                     'artists': [{'name': 'Davido'}]}]
+    class WrongVideo(Videos):
+        def extract_info(self, url, download):
+            return {'entries': [{'id': 'wrongSong01', 'title': 'Davido - Risky Business',
+                                 'channel': 'Davido', 'duration': 270}]}
+    monkeypatch.setattr(youtube, 'YTMusic', Music)
+    monkeypatch.setattr(youtube, 'YoutubeDL', WrongVideo)
+    results, note = youtube.match_playlist('Spotify', 'My playlist', [
+        {'title': 'Risky', 'artists': 'Davido', 'duration': 270}], False)
+    assert results == []
+    assert note['matched'] == 0 and note['skipped'] == 1
+
+
+@pytest.mark.parametrize('title,expected,matched', [
+    ('Davido & Popcaan - Risky (Official Audio)', 'Risky', True),
+    ('Risky', 'Risky (feat. Popcaan)', True),
+    ('Risky (Remix)', 'Risky', False),
+    ('Risky (Remix)', 'Risky (Remix)', True),
+    ('Risky (Official Remix Audio)', 'Risky', False),
+    ('Risky (Live Video)', 'Risky', False),
+    ('Risky (Acoustic Official Audio)', 'Risky', False),
+    ('Risky', 'Risky (Official Remix Audio)', False),
+    ('Risky (Official Remix Audio)', 'Risky (Remix)', True),
+    ('Risky [Live Video]', 'Risky (Live)', True),
+    ('Risky (Acoustic Official Audio)', 'Risky (Acoustic)', True),
+    ('Risky (Official Remix Audio feat. Popcaan)', 'Risky (Remix)', True),
+    ('Risky(Remix)', 'Risky (Remix)', True),
+    ('Risky[Official Remix Audio]', 'Risky (Remix)', True),
+    ('Risky (Remix)', 'Risky (Live Video)', False),
+    ('Risky (Official Music Video)', 'Risky', True),
+    ('Risky [Official Audio] ft. Popcaan', 'Risky (feat. Popcaan)', True),
+    ('Risky ft. Popcaan', 'Risky', True),
+    ('Risky ft. Popcaan (Remix)', 'Risky', False),
+    ('Risky ft. Popcaan (Live Video)', 'Risky', False),
+    ('Risky ft. Popcaan (Remix)', 'Risky (Remix)', True),
+    ('Risky ft. Popcaan (Live Video)', 'Risky (Live)', True),
+    ('Risky feat. Popcaan [Acoustic Official Audio]', 'Risky (Acoustic)', True),
+    ('Risky (Remix)', 'Risky featuring Popcaan (Remix)', True),
+    ('Don’t Call Me', "Don't Call Me", True),
+    ('Risky Business', 'Risky', False),
+])
+def test_playlist_title_matching_keeps_versions_and_ignores_presentation_labels(title, expected, matched):
+    result = {'title': title, 'channel': 'Davido', 'duration': 270}
+    song = {'title': expected, 'artists': 'Davido', 'duration': 270}
+    assert youtube._matches_song(result, song) is matched
+
+
+def test_playlist_rejects_a_cover_artist_with_the_original_name_as_a_prefix(monkeypatch):
+    class Music:
+        def search(self, *args, **kwargs):
+            return [{'videoId': 'coverSong01', 'title': 'Chandelier', 'duration_seconds': 216,
+                     'artists': [{'name': 'Sia Tribute Band'}]}]
+    class MatchingVideo(Videos):
+        def extract_info(self, url, download):
+            return {'entries': [{'id': 'rightSong01', 'title': 'Chandelier',
+                                 'channel': 'SiaVEVO', 'duration': 216}]}
+    monkeypatch.setattr(youtube, 'YTMusic', Music)
+    monkeypatch.setattr(youtube, 'YoutubeDL', MatchingVideo)
+    results, note = youtube.match_playlist('Spotify', 'My playlist', [
+        {'title': 'Chandelier', 'artists': 'Sia', 'duration': 216}], False)
+    assert [result['id'] for result in results] == ['rightSong01']
+
+
+def test_playlist_preserves_a_group_artist_containing_commas_and_ampersands():
+    result = {'title': 'Fantasy', 'artists': ['Earth, Wind & Fire'], 'channel': 'Earth, Wind & Fire', 'duration': 278}
+    song = {'title': 'Fantasy', 'artists': 'Earth, Wind & Fire', 'duration': 278}
+    assert youtube._matches_song(result, song)
+
+
+def test_playlist_matches_accent_variants_in_title_and_artist():
+    result = {'title': 'Deja Vu', 'artists': ['Beyonce'], 'channel': 'Beyonce', 'duration': 240}
+    song = {'title': 'Déjà Vu', 'artists': 'Beyoncé', 'duration': 240}
+    assert youtube._matches_song(result, song)
+
+
+@pytest.mark.parametrize('artist', ['Davido Feat. Popcaan', 'Davido ft. Popcaan', 'Davido featuring Popcaan'])
+def test_playlist_accepts_featured_artist_credit_variants(artist):
+    result = {'title': 'Risky', 'artists': ['Davido', 'Popcaan'], 'channel': 'Davido, Popcaan', 'duration': 270}
+    assert youtube._matches_song(result, {'title': 'Risky', 'artists': artist, 'duration': 270})
+
+
+def test_playlist_does_not_guess_a_song_when_source_artist_is_missing():
+    result = {'title': 'Intro', 'artists': ['Another Artist'], 'channel': 'Another Artist', 'duration': 60}
+    assert not youtube._matches_song(result, {'title': 'Intro', 'artists': '', 'duration': 60})

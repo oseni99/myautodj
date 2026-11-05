@@ -529,7 +529,7 @@ function clearFirstPlay() {
 function syncFirstPlay() {
   const request = firstPlay;
   if (!request) return;
-  const t = tracks.find(t => t.youtube_id === request.youtubeId), st = mixState();
+  const t = tracks.find(t => youtubeIds(t).includes(request.youtubeId)), st = mixState();
   if (window.jamCode || window.jamSongs || (!t && !incoming.some(i => i.id === request.youtubeId))) return clearFirstPlay();
   if (t?.status === "error" || dl[dlKey(request.youtubeId, "")]?.status === "error") {
     if (request.phase !== "offered") { clearFirstPlay(); firstPlay = { ...request, phase: "offered" }; }
@@ -585,9 +585,10 @@ function armFirstPlay() {
   } catch { blocked(); }
   drawLibrary();
 }
-function firstPlayRow(youtubeId) {
-  if (!firstPlay || firstPlay.youtubeId !== youtubeId) return { status: "", action: "" };
-  const t = tracks.find(t => t.youtube_id === youtubeId);
+function firstPlayRow(ids) {
+  const youtubeId = firstPlay?.youtubeId;
+  if (!youtubeId || !ids.includes(youtubeId)) return { status: "", action: "" };
+  const t = tracks.find(t => youtubeIds(t).includes(youtubeId));
   if (t?.status === "error" || dl[dlKey(youtubeId, "")]?.status === "error") return { status: "", action: "" };
   const available = !!t?.url;
   const phase = firstPlay.phase === "armed" && available && ctx.state !== "running" ? "offered" : firstPlay.phase;
@@ -666,7 +667,7 @@ function ringAt(key) {
     ? step === "downloading" ? [0.45 + 0.15 * (s.progress || 0), 0, 1] : step === "saving" || step === "done" ? [0.62, 0, 1] : [0, 0.45, 20]
     : step === "planned" || step === "finishing" ? [0.8, 0.18, 50] : [0.65, 0.3, 15];
   const since = (ringSince[key] ??= {})[step] ??= Date.now();
-  if (kind === "t" && s?.youtube_id) ringMax[key] ??= ringMax["y:" + s.youtube_id];  // the same song, now downloaded
+  if (kind === "t") ringMax[key] ??= Math.max(0, ...youtubeIds(s).map(id => ringMax["y:" + id] ?? 0));  // the same song, now downloaded
   return ringMax[key] = Math.max(ringMax[key] ?? 0, base + span * (1 - Math.exp(-(Date.now() - since) / 1000 / secs)));
 }
 function ringTick() {
@@ -714,19 +715,19 @@ function drawLibrary() {
   // On their way: songs downloading or getting ready, until you can use them (row 8 in docs/decisions.md).
   // Then they land in your songs below.
   const usable = t => jam ? t.status === "ready" : plannable(t);
-  const coming = incoming.filter(i => !tracks.some(t => t.youtube_id === i.id));
+  const coming = incoming.filter(i => !tracks.some(t => youtubeIds(t).includes(i.id)));
   const preparing = tracks.filter(t => !usable(t) && t.status !== "error");
   $("onWayBox").hidden = !(coming.length || preparing.length);
   $("onWay").classList.toggle("editing", libEditing);
   const joins = !jam && mixState().running ? "Joins the set when it can play" : "";
   draw($("onWay"), coming.map(i => {
-    const s = dl[dlKey(i.id, "")], n = songName(i), first = firstPlayRow(i.id);
+    const s = dl[dlKey(i.id, "")], n = songName(i), first = firstPlayRow([i.id]);
     if (s?.status === "error") return `<li class="item enter"><div class="text"><span class="title clip">${esc(n.title)}</span>
       <span class="sub err">${plainError(s.error)}</span></div>
       <button class="btn small" data-retry="${i.id}">Retry</button><button class="btn small" data-forget="${i.id}">Remove</button></li>`;
     return `<li class="item wait enter" data-wait="${esc(n.title)}">${ring(`y:${i.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(first.status || joins || n.artist || " ")}</span></div>${first.action}</li>`;
   }).concat(preparing.map(t => {
-    const n = songName(t), first = firstPlayRow(t.youtube_id);
+    const n = songName(t), first = firstPlayRow(youtubeIds(t));
     return `<li class="enter">${swipeRow("onWay", t.id, libEditing, `<button data-del="${t.id}" aria-label="Delete ${esc(n.title)}">Delete</button>`,
       `<div class="item wait" data-wait="${esc(n.title)}">${ring(`t:${t.id}`)}<div class="text"><span class="title clip">${esc(n.title)}</span><span class="sub clip">${esc(first.status || joins || n.artist || " ")}</span></div>${first.action}</div>`)}</li>`;
   })).join(""));
@@ -739,10 +740,14 @@ function drawLibrary() {
   // Your songs
   const mine = tracks.filter(t => (usable(t) || t.status === "error") && (!ql || link || `${t.title}`.toLowerCase().includes(ql)))
     .sort((a, b) => songName(a).title.localeCompare(songName(b).title));
-  for (const t of mine) if (waited.delete(t.id) | waited.delete(t.youtube_id)) landed.set(t.id, Date.now());
+  for (const t of mine) {
+    let arrived = false;
+    for (const id of [t.id, ...youtubeIds(t)]) if (waited.delete(id)) arrived = true;
+    if (arrived) landed.set(t.id, Date.now());
+  }
   const st = mixState(), busy = id => st.running && (st.current?.t.id === id || st.next?.B.t.id === id);
   draw($("songs"), mine.map(t => {
-    const n = songName(t), first = firstPlayRow(t.youtube_id), ok = plannable(t), err = t.status === "error", fresh = Date.now() - (landed.get(t.id) ?? 0) < 1600;
+    const n = songName(t), first = firstPlayRow(youtubeIds(t)), ok = plannable(t), err = t.status === "error", fresh = Date.now() - (landed.get(t.id) ?? 0) < 1600;
     const status = err ? `<span class="sub err">${esc(t.error ? "Couldn't prepare this song." : "Something went wrong with this song.")}</span>`
       : `<span class="sub clip">${esc(first.status || n.artist || " ")}</span>`;
     // Hosting a jam: the set is the jam's songs, so each of yours can be added to it instead of ticked.
@@ -802,15 +807,17 @@ async function deleteSong(id) {
   catch { return done("Couldn't reach mydj. Check your connection and try again."); }
   if (!r.ok && r.status !== 404) return done((await r.json().catch(() => ({}))).detail ?? "Couldn't delete it.");
   resetRing("t:" + id);
-  const youtubeId = t?.youtube_id;
-  if (youtubeId) {
-    if (firstPlay?.youtubeId === youtubeId) clearFirstPlay();
-    resetRing("y:" + youtubeId);
-    delete dl[dlKey(youtubeId, "")];
-    if (!window.jamCode) for (const result of yt.results) if (result.id === youtubeId) result.in_library = false;
-    incoming = incoming.filter(i => i.id !== youtubeId);
-    saveIncoming();
+  const videos = youtubeIds(t);
+  if (videos.includes(firstPlay?.youtubeId)) clearFirstPlay();
+  for (const video of videos) {
+    resetRing("y:" + video);
+    waited.delete(video);
+    delete dl[dlKey(video, "")];
   }
+  waited.delete(id); landed.delete(id);
+  if (!window.jamCode) for (const result of yt.results) if (videos.includes(result.id)) result.in_library = false;
+  incoming = incoming.filter(i => !videos.includes(i.id));
+  saveIncoming();
   done(`${songName(t ?? { title: "Song" }).title} deleted. Search for it to add it again.`);
 }
 // Deleting can't be undone: a swipe only opens Delete, and only a long, hard one deletes straight away.
@@ -969,7 +976,7 @@ async function refresh() {
     // The app forgets downloads when it restarts; ask again for any that vanished.
     if (!jam) await addFromYouTube(incoming.filter(i => dl[dlKey(i.id, "")] === before[dlKey(i.id, "")]
       && !["submitting", "done", "error"].includes(dl[dlKey(i.id, "")]?.status)
-      && !tracks.some(t => t.youtube_id === i.id) && !list.some(s => s.id === i.id)), "");
+      && !tracks.some(t => youtubeIds(t).includes(i.id)) && !list.some(s => s.id === i.id)), "");
   }
   drawLibrary();
   showSetlist();

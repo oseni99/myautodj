@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -54,7 +55,7 @@ def _rank(entry: dict, query: str) -> tuple[int, list[str]]:
     return score, labels
 
 
-def search(query: str, limit: int = 10) -> list[dict]:
+def search(query: str, limit: int = 10, *, expected_song: dict | None = None) -> list[dict]:
     """Search Music songs first, fall back to videos, or open a pasted link directly."""
     query = query.strip()
     link = query.lower().startswith("http")
@@ -84,6 +85,8 @@ def search(query: str, limit: int = 10) -> list[dict]:
     if not link:
         try:
             found = _songs(query, limit)
+            if expected_song is not None:
+                found = [result for result in found if _matches_song(result, expected_song)]
             if found:
                 return sorted(found, key=lambda result: -result["score"])[:limit]
         except Exception as error:
@@ -111,6 +114,8 @@ def search(query: str, limit: int = 10) -> list[dict]:
             raise music_error from e
         print(f"YouTube video search failed: {e!r}", flush=True)
         return []
+    if expected_song is not None:
+        results = [result for result in results if _matches_song(result, expected_song)]
     return results if link else sorted(results, key=lambda result: -result["score"])[:limit]
 
 
@@ -121,6 +126,7 @@ def _songs(query: str, limit: int) -> list[dict]:
     results = []
     for i, s in enumerate(f for f in found if f.get("videoId")):
         entry = {"id": s["videoId"], "title": s.get("title"), "duration": s.get("duration_seconds"),
+                 "artists": [a["name"] for a in s.get("artists") or []],
                  "channel": ", ".join(a["name"] for a in s.get("artists") or [])}
         score, labels = _rank(entry, query)
         wanted = words(query) - words(entry["channel"])
@@ -216,26 +222,56 @@ def download(video_id: str, folder: Path, progress) -> Path:
         return dest
 
 
-def _match(song: dict, source: str) -> dict | None:
-    artist = re.split(r",|&|\bfeat\.?\s", song["artists"])[0].strip()
+def _matches_song(result: dict, song: dict) -> bool:
+    duration, expected_duration = result.get("duration"), song.get("duration")
+    if not duration or not expected_duration or abs(duration - expected_duration) > 15:
+        return False
+    artist = re.split(r",|&|\b(?:feat\.?|ft\.?|featuring)\s", song["artists"], flags=re.I)[0].strip()
+    def words(value):
+        text = unicodedata.normalize("NFKD", value.casefold())
+        return re.findall(r"\w+", "".join(char for char in text if not unicodedata.combining(char)))
+    compact = lambda value: "".join(words(value))
+    artists = {compact(value) for value in [artist, song["artists"]] if value}
+    if not artists:
+        return False
+    title = result.get("title") or ""
+    prefix, separator, rest = title.partition(" - ")
+    credited = separator and artists.intersection(
+        compact(value.strip()) for value in [prefix, *re.split(r",|&|\b(?:feat\.?|ft\.?|featuring)\s", prefix, flags=re.I)])
+    if "artists" in result:
+        if not artists.intersection(compact(value) for value in result["artists"]):
+            return False
+    elif not credited and not any(
+            compact(result.get("channel") or "") == value + suffix
+            for value in artists for suffix in ("", "vevo", "topic", "official")):
+        return False
+    if credited:
+        title = rest
+    def title_words(value):
+        value = re.sub(r"\b(?:ft\.?|feat\.?|featuring)\s+[^()\[\]]*", " ", value, flags=re.I)
+        def bracket_words(match):
+            content = re.sub(r"\b(?:official|music|audio|video|lyrics?|visuali[sz]er)\b", " ", match[1], flags=re.I)
+            return f" {content} "
+        value = re.sub(r"[\[(]([^\])]*)[\])]", bracket_words, value)
+        return words(value)
+    expected_title = title_words(song["title"])
+    return bool(expected_title) and title_words(title) == expected_title
+
+
+def _match(song: dict) -> dict | None:
+    artist = re.split(r",|&|\b(?:feat\.?|ft\.?|featuring)\s", song["artists"], flags=re.I)[0].strip()
     try:
-        # "audio" brings the label's own upload ("Provided to YouTube by") above lyric videos and reuploads
-        results = search(f"{artist} {song['title']} audio", limit=5)
+        results = search(f"{artist} {song['title']} audio", limit=5, expected_song=song)
     except Exception:  # one failed search skips that song, not the whole playlist
         return None
-    if not results:
-        return None
-    for r in results:
-        if r["duration"] and abs(r["duration"] - song["duration"]) <= 15:
-            return r
-    return {**results[0], "labels": results[0]["labels"] + [f"length differs from {source}"]}
+    return results[0] if results else None
 
 
 def match_playlist(source: str, name: str, songs: list[dict], capped: bool) -> tuple[list[dict], dict]:
     """YouTube matches for another service's playlist ({title, artists, duration (s)} each), in
     playlist order with unmatched songs left out, plus a summary for the page."""
     with ThreadPoolExecutor(8) as pool:
-        matches = list(pool.map(lambda song: _match(song, source), songs))
+        matches = list(pool.map(_match, songs))
     found = list({m["id"]: m for m in matches if m}.values())  # a video once, at its first place
     return found, {"source": source, "playlist": name, "found": len(songs), "matched": len(found),
                    "skipped": sum(m is None for m in matches), "capped": capped}

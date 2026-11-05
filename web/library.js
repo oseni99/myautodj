@@ -8,6 +8,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const fmt = s => s == null ? "–" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 // Analysed enough to place in the set; it can play once its status is "ready" (stems split).
 const plannable = t => t.analysis?.camelot && t.status !== "error";
+const youtubeIds = t => t?.youtube_ids ?? (t?.youtube_id ? [t.youtube_id] : []);
 
 const ctx = new AudioContext();
 if (navigator.audioSession) navigator.audioSession.type = "playback";  // iPhone: play like a music app, even with the silent switch on
@@ -116,10 +117,10 @@ function loadTracks() {
       tracks = nextTracks;
       adoptJam(hosted.jam);
       libraryStatus("ready");
-      const joined = tracks.filter(t => plannable(t) && incoming.some(i => i.id === t.youtube_id));
+      const joined = tracks.filter(t => plannable(t) && incoming.some(i => youtubeIds(t).includes(i.id)));
       if (joined.length) {
         for (const t of joined) { seen.add(t.id); excluded.delete(t.id); }
-        incoming = incoming.filter(i => !joined.some(t => t.youtube_id === i.id));
+        incoming = incoming.filter(i => !joined.some(t => youtubeIds(t).includes(i.id)));
         savePicks(); saveIncoming();
       }
       const jam = window.jam, st = window.mixState?.(), now = st?.running ? st.current?.t.id ?? null : null;

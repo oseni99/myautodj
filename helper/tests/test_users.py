@@ -233,3 +233,21 @@ def test_failed_storage_cleanup_retries_without_restoring_library_membership(ser
     server._cleanup_pending()
     assert tid not in server._trash_when_done
     assert not server._meta_path(tid).exists()
+
+
+@pytest.mark.parametrize("aliases", [False, True])
+def test_youtube_search_membership_recognizes_aliases_in_library_and_jam(server, deleted, monkeypatch, tmp_path, aliases):
+    monkeypatch.setattr(server, "_jams", {})
+    monkeypatch.setattr(server, "JAMS", tmp_path / "jams.json")
+    a, _ = sign_up(server, "ann")
+    b, _ = sign_up(server, "bob")
+    tid = server._import(b"alias membership song", "Song.mp3", "ann", youtube_id="canonical01")["id"]
+    if aliases:
+        server._update(tid, youtube_ids=["original001", "canonical01"])
+    monkeypatch.setattr(server.youtube, "search", lambda q: [{"id": vid} for vid in ("original001", "canonical01", "unrelated01")])
+    expected = [aliases, True, False]
+    assert [r["in_library"] for r in a.get("/api/youtube/search", params={"q": "aliases"}).json()] == expected
+    assert [r["in_library"] for r in b.get("/api/youtube/search", params={"q": "aliases"}).json()] == [False, False, False]
+    code = a.post("/api/jams").json()["code"]
+    server._jam_add(code, tid, "ann", from_library=True)
+    assert [r["in_library"] for r in a.get("/api/youtube/search", params={"q": "aliases", "jam": code}).json()] == expected

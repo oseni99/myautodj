@@ -51,13 +51,19 @@ def _size(path: Path) -> int | None:
 
 def put(path: Path) -> None:
     if ON:
-        with _pending_cv:
-            _pending.pop(path, None)  # this upload covers a queued one; a later write queues it again
-        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        if path.suffix == ".json":  # read once: it's replaced often, so a size taken before reading can go stale
-            _s3.put_object(Bucket=BUCKET, Key=key(path), Body=path.read_bytes(), ContentType=ctype)
-        else:
-            _s3.upload_file(str(path), BUCKET, key(path), ExtraArgs={"ContentType": ctype})
+        with _sending:
+            with _pending_cv:
+                check = _pending.pop(path, None)  # this upload covers a queued one; a later write queues it again
+            try:
+                ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+                if path.suffix == ".json":  # read once: it's replaced often, so a size taken before reading can go stale
+                    _s3.put_object(Bucket=BUCKET, Key=key(path), Body=path.read_bytes(), ContentType=ctype)
+                else:
+                    _s3.upload_file(str(path), BUCKET, key(path), ExtraArgs={"ContentType": ctype})
+            except Exception:
+                if check is not None:
+                    put_later(path, check)
+                raise
 
 
 def sync(path: Path) -> bool:
@@ -94,7 +100,7 @@ def url(k: str, expires: int = 3600) -> str:
 # meta.json is rewritten many times a minute; only its latest version needs to reach the bucket.
 _pending: dict[Path, bool] = {}  # path -> skip it if the bucket already has it at the same size
 _pending_cv = threading.Condition()
-_sending = threading.Lock()  # a song's delete waits for an upload in flight, so it can't come back
+_sending = threading.RLock()  # uploader and delete call put while already holding this lock
 _in_flight: Path | None = None
 
 

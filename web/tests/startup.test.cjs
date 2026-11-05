@@ -311,3 +311,12 @@ test('successful polling keeps an already enabled jam join button enabled', () =
   assert.equal(controls[0].disabled, true);
   assert.equal(views[0].inert, true);
 });
+
+test('all queued video aliases join the same track and leave the saved incoming list', async () => {
+  const storage = new Map([['edge1:ann:incoming', '[{"id":"original"},{"id":"canonical"},{"id":"other"}]']]);
+  const track = { id: 'song', youtube_id: 'canonical', youtube_ids: ['original', 'canonical'], status: 'ready', analysis: { camelot: '8A' } };
+  const p = page(url => url === '/api/tracks' ? response([track]) : normal(url), { storage });
+  assert.equal(await p.world.loadTracks(), true);
+  assert.deepEqual(JSON.parse(p.run('JSON.stringify(incoming)')), [{ id: 'other' }]);
+  assert.equal(p.run('inMix(tracks[0])'), true);
+});

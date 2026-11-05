@@ -21,6 +21,7 @@ function library({ deletionFails = false } = {}) {
   world.libraryState ??= 'ready'; world.jamState ??= 'ready';
   world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8').split('\n').find(line => line.startsWith('const youtubeIds =')), world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
   vm.runInContext('drawLibrary = () => {}; dl[dlKey("video")] = { status: "done" }; yt.results = [{ id: "video", in_library: true }];', world);
@@ -208,6 +209,7 @@ function shelf() {
   world.libraryState ??= 'ready'; world.jamState ??= 'ready';
   world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8').split('\n').find(line => line.startsWith('const youtubeIds =')), world);
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   vm.runInContext(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')), world);
   return { world, drawn, run: code => vm.runInContext(code, world) };
@@ -322,3 +324,69 @@ test('account switch between the library response and saved queue retry cannot s
   assert.deepEqual(navigation, ['reload']);
   assert.equal(l.run('incoming.length'), 1);
 });
+
+test('an imported alias is not resubmitted by saved-queue recovery', async () => {
+  const l = recovery();
+  l.world.tracks = [{ id: 'track', youtube_id: 'canonical', youtube_ids: ['video', 'canonical'] }];
+  await l.world.refresh();
+  assert.equal(l.posts.length, 0);
+});
+
+test('alias rings carry forward and a ready alias lands without a duplicate pending row', () => {
+  const s = shelf();
+  s.run('drawLibrary(); ringMax["y:yt1"] = .94; tracks.push({ id: "t1", youtube_id: "canonical", youtube_ids: ["yt1", "canonical"], title: "Oleku", status: "queued" }); drawLibrary()');
+  assert.doesNotMatch(s.drawn.onWay, /data-ring="y:yt1"/);
+  assert.match(s.drawn.onWay, /data-ring="t:t1"/);
+  assert.equal(s.run('ringAt("t:t1")'), .94);
+  s.run('Object.assign(tracks[0], { status: "ready", analysis: { camelot: "8A" } }); drawLibrary()');
+  assert.match(s.drawn.songs, /class="item song landed"/);
+  assert.equal(s.run('waited.has("yt1")'), false);
+  assert.equal(s.run('waited.has("t1")'), false);
+});
+
+test('deleting an aliased track clears every library alias while preserving jam progress', async () => {
+  const l = library();
+  l.run('tracks[0].youtube_id = "canonical"; tracks[0].youtube_ids = ["video", "canonical"]; incoming.push({id: "canonical"}, {id: "unrelated"}); yt.results.push({id: "canonical", in_library: true}); firstPlay = {youtubeId: "video", phase: "armed"}; dl[dlKey("canonical", "")] = {status: "done"}; dl[dlKey("video", "shared")] = {status: "done"}; waited.add("video"); waited.add("canonical"); waited.add("track"); landed.set("track", Date.now()); ringMax["y:video"] = .9; ringMax["y:canonical"] = .8;');
+  await l.run('deleteSong("track")');
+  assert.equal(l.run('firstPlay'), null);
+  assert.deepEqual(JSON.parse(l.run('JSON.stringify(incoming)')), [{ id: 'unrelated' }]);
+  assert.equal(l.run('yt.results.every(result => !result.in_library)'), true);
+  assert.equal(l.run('dl[dlKey("video", "")]'), undefined);
+  assert.equal(l.run('dl[dlKey("canonical", "")]'), undefined);
+  assert.equal(l.run('dl[dlKey("video", "shared")].status'), 'done');
+  assert.equal(l.run('waited.size + landed.size + Object.keys(ringMax).length'), 0);
+});
+
+test('bench preparing shows the alias track status without submitting another download', async () => {
+  const box = {}, requested = [];
+  const world = { libraryState: 'ready', API: '', incoming: [{ id: 'original', title: 'Song' }],
+    tracks: [{ id: 'track', youtube_id: 'canonical', youtube_ids: ['original', 'canonical'], status: 'splitting' }],
+    document: { getElementById: () => box }, esc: String,
+    accountFetch: async url => { requested.push(url); return { json: async () => [] }; },
+  };
+  vm.createContext(world);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8').split('\n').find(line => line.startsWith('const youtubeIds =')), world);
+  const bench = fs.readFileSync(path.join(__dirname, '..', 'bench.html'), 'utf8');
+  vm.runInContext(bench.slice(bench.indexOf('async function showPreparing()'), bench.indexOf('// ---------- jam ----------')), world);
+  await world.showPreparing();
+  assert.match(box.innerHTML, /Song · splitting/);
+  assert.deepEqual(requested, ['/api/youtube/downloads']);
+});
+
+for (const deletionFails of [false, true]) {
+  test(`bench deletion ${deletionFails ? 'keeps pending aliases on failure' : 'forgets every pending alias on success'}`, async () => {
+    const world = { t: { id: 'track', title: 'Song', youtube_id: 'canonical', youtube_ids: ['original', 'canonical'] },
+      incoming: [{ id: 'original' }, { id: 'canonical' }, { id: 'unrelated' }], window: {},
+      confirm: () => true, alert() {}, refresh() {}, saveIncoming() {},
+      accountFetch: async () => ({ ok: !deletionFails, status: deletionFails ? 500 : 200, json: async () => ({}) }),
+    };
+    vm.createContext(world);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8').split('\n').find(line => line.startsWith('const youtubeIds =')), world);
+    const bench = fs.readFileSync(path.join(__dirname, '..', 'bench.html'), 'utf8');
+    const start = bench.indexOf('async e => {', bench.indexOf('if (!jamming) tr.querySelector("button.del").onclick'));
+    const end = bench.indexOf('\n    };', start) + '\n    }'.length;
+    const handler = vm.runInContext(`(${bench.slice(start, end)})`, world);
+    await handler({ stopPropagation() {} });
+    assert.deepEqual(world.incoming.map(i => i.id), deletionFails ? ['original', 'canonical', 'unrelated'] : ['unrelated']);
+  });
+}

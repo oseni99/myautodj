@@ -43,6 +43,7 @@ function page({ incoming = [], tracks = [], running = false, jam = false } = {})
   world.libraryState ??= 'ready'; world.jamState ??= 'ready';
   world.accountFetch ??= (...args) => world.fetch(...args);
   vm.createContext(world);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'library.js'), 'utf8').split('\n').find(line => line.startsWith('const youtubeIds =')), world);
   const run = code => vm.runInContext(code, world);
   run(html.slice(html.indexOf('let libEditing'), html.indexOf('// ---------- jam ----------')));
   run(html.slice(html.indexOf('$("bPlay").onclick'), html.indexOf('const setOrder =')));
@@ -268,3 +269,31 @@ for (const state of ['loading', 'failed']) {
     assert.equal(p.starts.length, 0);
   });
 }
+
+test('a first-song offer follows an alias through preparing and ready rows', async () => {
+  const p = page();
+  await p.add();
+  p.arrive('canonical', { youtube_ids: ['chosen', 'canonical'] });
+  assert.doesNotMatch(p.element('onWay').innerHTML, /data-ring="y:chosen"/, 'one preparing row for the shared track');
+  assert.match(p.element('onWay').innerHTML, /Your song is ready/);
+  assert.match(p.element('onWay').innerHTML, /data-first-play="chosen"/);
+  Object.assign(p.world.tracks[0], { status: 'ready', analysis: { camelot: '8A' } });
+  p.world.incoming = [];
+  p.world.drawLibrary();
+  assert.match(p.element('songs').innerHTML, /data-first-play="chosen"/);
+  p.tap('chosen', false, 'songs');
+  await settle();
+  assert.deepEqual(p.starts, [{ id: 'track-canonical' }]);
+});
+
+test('deleting an aliased track cancels its armed first-song choice', async () => {
+  const p = page();
+  await p.add();
+  p.tap(); await settle();
+  p.arrive('canonical', { youtube_ids: ['chosen', 'canonical'] });
+  assert.equal(p.state.running, true);
+  await p.world.deleteSong('track-canonical');
+  assert.equal(p.state.running, false);
+  assert.equal(p.run('firstPlay'), null);
+  assert.equal(p.world.incoming.length, 0);
+});

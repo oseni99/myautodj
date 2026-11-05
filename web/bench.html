@@ -180,6 +180,7 @@ async function refresh() {
       if (!confirm(`Move "${t.title}" to the Trash?\n\nIts stems and analysis are deleted too (rebuilt if you add it again).`)) return;
       const r = await accountFetch(`/api/tracks/${t.id}`, { method: "DELETE" });
       if (!r.ok && r.status !== 404) alert((await r.json()).detail ?? "Couldn't delete it.");  // 404: already gone
+      else { incoming = incoming.filter(i => !youtubeIds(t).includes(i.id)); saveIncoming(); }
       refresh();
     };
     const gs = tr.querySelector("select.genre");
@@ -201,7 +202,7 @@ async function showPreparing() {
   if (!incoming.length) return;
   const dl = Object.fromEntries((await (await accountFetch(API + "/api/youtube/downloads")).json()).map(s => [s.id, s]));
   box.innerHTML = `<h3>Still preparing (${incoming.length})</h3><ul>` + incoming.map(i => {
-    const t = tracks.find(t => t.youtube_id === i.id), s = dl[i.id];
+    const t = tracks.find(t => youtubeIds(t).includes(i.id)), s = dl[i.id];
     // The helper forgets downloads when it restarts; it ignores repeats still in flight.
     if (!t && !s) accountFetch(API + "/api/youtube/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(i) });
     const status = t ? t.status + (t.error ? ": " + t.error : "")

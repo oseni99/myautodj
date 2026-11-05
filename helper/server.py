@@ -686,7 +686,8 @@ def youtube_search(q: str, response: Response, request: Request, jam: str = ""):
     have = set()
     for path in songs:
         try:
-            have.add(json.loads(path.read_text()).get("youtube_id"))
+            meta = json.loads(path.read_text())
+            have.update(meta.get("youtube_ids", [meta.get("youtube_id")]))
         except FileNotFoundError:
             pass
     service = next((m for m in (spotify, applemusic) if m.playlist_id(q)), None)
