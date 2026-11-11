@@ -34,7 +34,7 @@ cloud/edge/public/
 cloud/phase0-results.jsonl
 
 # Private design notes, kept locally
-docs/decisions.md
+/docs/
 .audit/
 
 # Claude Code settings, skills and work copies stay on this Mac
