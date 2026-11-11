@@ -168,6 +168,62 @@ test('guest account switch discards responses before rendering private membershi
   assert.equal(p.run('jamState'), 'failed');
 });
 
+test('a failed guest download stays retryable after its progress record expires', async () => {
+  let downloading = [];
+  const p = guest(url => response(url === '/api/me' ? { name: 'ann' } : url === '/api/tracks' ? [] : { ...jam, downloading }));
+  await p.world.refresh();
+  p.run('asked.add("video")');
+  downloading = [{ id: 'video', status: 'error', error: 'Download failed' }];
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), false);
+  downloading = [];
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), false, 'expired failure cannot turn the result back into Added');
+});
+
+test('a guest can retry when failed progress expired while the tab was hidden', async () => {
+  const p = guest(url => response(url === '/api/me' ? { name: 'ann' } : url === '/api/tracks' ? [] : jam));
+  await p.world.refresh();
+  p.run('asked.add("video")');
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), false, 'missing progress is not proof that the song was added');
+});
+
+test('active guest progress stays Added even when the local request marker was cleared', async () => {
+  const p = guest(url => response(url === '/api/me' ? { name: 'ann' } : url === '/api/tracks' ? [] : {
+    ...jam, downloading: [{ id: 'video', status: 'queued' }],
+  }));
+  await p.world.refresh();
+  assert.equal(p.run('asked.has("video")'), false);
+  assert.equal(p.run('added("video")'), true);
+});
+
+test('a completed guest song stays Added after progress expires, until the host removes it', async () => {
+  let videos = ['video'];
+  const p = guest(url => response(url === '/api/me' ? { name: 'ann' } : url === '/api/tracks' ? [] : { ...jam, youtube_ids: videos }));
+  await p.world.refresh();
+  p.run('asked.add("video")');
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), true, 'current jam membership keeps the completed song Added');
+  videos = [];
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), false);
+});
+
+test('an older guest download failure cannot clear a retry still being submitted', async () => {
+  let downloading = [];
+  const p = guest(url => response(url === '/api/me' ? { name: 'ann' } : url === '/api/tracks' ? [] : { ...jam, downloading }));
+  await p.world.refresh();
+  p.run('asked.add("video"); submitting.add("video")');
+  downloading = [{ id: 'video', status: 'error', error: 'Earlier attempt failed' }];
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), true);
+  downloading = [{ id: 'video', status: 'queued' }];
+  p.run('submitting.delete("video")');
+  await p.world.refresh();
+  assert.equal(p.run('added("video")'), true, 'accepted retry remains marked Added while its own progress is present');
+});
+
 function login(fetch) {
   const elements = new Map(), events = new Map(), urls = [], navigation = [], timers = new Map();
   const element = id => {

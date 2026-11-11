@@ -140,8 +140,14 @@ async function upload(files) {
   if (libraryState !== "ready") return;
   for (const f of files.filter(f => f.type.startsWith("audio/") || /\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(f.name))) {
     const fd = new FormData(); fd.append("file", f);
-    await accountFetch(API + "/api/tracks", { method: "POST", body: fd });
-    refresh();
+    try {
+      const r = await accountFetch(API + "/api/tracks", { method: "POST", body: fd });
+      if (!r.ok) {
+        const detail = (await r.json().catch(() => null))?.detail;
+        throw new Error(typeof detail === "string" ? detail : "Upload failed. Please try again.");
+      }
+      refresh();
+    } catch (error) { alert(`${f.name}: ${error.message || "Couldn't upload. Please try again."}`); }
   }
 }
 

@@ -135,6 +135,59 @@ test('a download forgotten after restart is resubmitted', async () => {
   assert.equal(l.run('dl[dlKey("video", "")].status'), 'queued');
 });
 
+for (const present of [false, true]) {
+  test(`expired jam progress ${present ? 'recognizes a song already in the jam' : 'offers Retry'}`, async () => {
+    const l = recovery();
+    l.world.incoming = [];
+    l.world.window.jamCode = 'shared';
+    l.world.window.jamSongs = present ? [{ id: 'track', youtube_id: 'video' }] : [];
+    l.run('dl[dlKey("video", "shared")] = { id: "video", status: "queued", jam: "shared" }; yt.results[0].in_library = false;');
+    await l.world.refresh();
+    assert.equal(l.run('dl[dlKey("video", "shared")].status'), present ? 'done' : 'error');
+    assert.match(l.run('ytButton(yt.results[0])'), present ? /In the jam/ : /Retry/);
+    assert.equal(l.posts.length, 0, 'jam requests need an explicit retry');
+  });
+}
+
+test('expired jam progress cannot overwrite a newly accepted Add', async () => {
+  const l = recovery();
+  l.world.incoming = [];
+  l.world.window.jamCode = 'shared';
+  l.run('dl[dlKey("video", "shared")] = { id: "video", status: "queued", jam: "shared" };');
+  let finish;
+  l.world.fetch = () => new Promise(resolve => { finish = () => resolve({ json: async () => [] }); });
+  const polling = l.world.refresh();
+  await new Promise(setImmediate);
+  await l.run('addFromYouTube([{id: "video"}], "shared")');
+  finish();
+  await polling;
+  assert.equal(l.run('dl[dlKey("video", "shared")].status'), 'queued');
+});
+
+for (const pending of [false, true]) {
+  test(`an old progress response preserves a ${pending ? 'submitting' : 'newly accepted'} retry`, async () => {
+    const l = recovery();
+    l.world.incoming = [];
+    l.world.window.jamCode = 'shared';
+    l.run('dl[dlKey("video", "shared")] = { id: "video", status: "queued", jam: "shared" };');
+    let finishPoll, finishAdd;
+    l.world.fetch = () => new Promise(resolve => { finishPoll = () => resolve({ json: async () => [
+      { id: 'video', jam: 'shared', status: 'error', error: 'Earlier attempt failed' },
+    ] }); });
+    if (pending) l.world.post = (_, body) => new Promise(resolve => {
+      finishAdd = () => resolve({ ok: true, json: async () => ({ ...body, status: 'queued' }) });
+    });
+    const polling = l.world.refresh();
+    await new Promise(setImmediate);
+    const adding = l.run('addFromYouTube([{id: "video"}], "shared")');
+    if (!pending) await adding;
+    finishPoll();
+    await polling;
+    assert.equal(l.run('dl[dlKey("video", "shared")].status'), pending ? 'submitting' : 'queued');
+    if (pending) { finishAdd(); await adding; }
+  });
+}
+
 for (const status of ['error', 'done']) {
   test(`recovery preserves a download marked ${status}`, async () => {
     const l = recovery();

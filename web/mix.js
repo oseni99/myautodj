@@ -197,7 +197,10 @@
     const key = clipKey(s);
     if (!cache.has(key)) {
       const loading = (rides(s) ? requestRender(s).then(({ stems, map }) => decodeClip(stems, map)) : originalClip(s.t))
-        .catch(error => { if (cache.get(key) === loading) cache.delete(key); throw error; });
+        .catch(error => {
+          if (cache.get(key) === loading) { cache.delete(key); renders.delete(key); }
+          throw error;
+        });
       cache.set(key, loading);
     }
     return cache.get(key);

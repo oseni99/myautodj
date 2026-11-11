@@ -36,6 +36,7 @@
   function button(r) {
     const s = state[key(r.id)];
     if (r.in_library || s?.status === "done") return `<button disabled>${window.jamCode ? "In the jam" : "In library"}</button>`;
+    if (s?.status === "submitting") return `<button disabled>Adding…</button>`;
     if (s?.status === "queued") return `<button disabled>Queued</button>`;
     if (s?.status === "finding") return `<button disabled>Finding audio…</button>`;
     if (s?.status === "downloading") return `<button disabled>Downloading ${Math.round(s.progress * 100)}%</button>`;
@@ -71,6 +72,8 @@
 
   async function add(id) {
     const r = results.find(x => x.id === id), jam = window.jamCode ?? "";
+    state[key(id, jam)] = { id, jam, status: "submitting" };
+    render();
     try {
       const response = await accountFetch("/api/youtube/download", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -86,8 +89,15 @@
   // Follow download progress while anything is in flight.
   setInterval(async () => {
     const jams = new Set(Object.values(state).filter(s => ["queued", "finding", "downloading", "saving"].includes(s.status)).map(s => s.jam));
-    for (const jam of jams)
-      for (const s of await (await accountFetch(`/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json()) state[key(s.id, jam)] = s;
+    for (const jam of jams) {
+      const before = { ...state };
+      const list = await (await accountFetch(`/api/youtube/downloads?jam=${encodeURIComponent(jam)}`)).json();
+      for (const s of list) if (state[key(s.id, jam)] === before[key(s.id, jam)]) state[key(s.id, jam)] = s;
+      for (const [k, s] of Object.entries(before))
+        if (s.jam === jam && ["queued", "finding", "downloading", "saving"].includes(s.status)
+          && state[k] === s && !list.some(d => d.id === s.id))
+          state[k] = { ...s, status: "error", error: "Couldn't confirm this download. Please try again." };
+    }
     render();
   }, 1000);
 })();

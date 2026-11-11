@@ -25,7 +25,7 @@ from urllib.parse import quote
 import modal
 import segno
 import soundfile as sf
-from fastapi import FastAPI, UploadFile, HTTPException, Request
+from fastapi import Depends, FastAPI, UploadFile, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -547,6 +547,7 @@ def list_tracks(request: Request):
 downloads: dict[tuple[str | None, str, str], dict] = {}  # (person, video id, jam or "") -> progress
 _downloads_lock = threading.Lock()
 _downloader = ThreadPoolExecutor(6)  # a pasted playlist would otherwise start dozens of yt-dlp + ffmpeg at once
+DOWNLOAD_HISTORY = 15 * 60
 DOWNLOADS = DATA / "downloads.json"
 storage.ensure(DOWNLOADS)
 _pending_downloads = json.loads(DOWNLOADS.read_text()) if DOWNLOADS.exists() else {}
@@ -568,10 +569,15 @@ def _queue_download(user: str | None, req: "DownloadRequest") -> dict:
 
 def _retire_download(at: tuple, state: dict) -> None:
     with _downloads_lock:
+        if downloads.get(at) is not state:
+            return
         key = json.dumps(at)
-        if downloads.get(at) is state and key in _pending_downloads:
+        if key in _pending_downloads:
             del _pending_downloads[key]
             _save_state(DOWNLOADS, _pending_downloads)
+        now = time.time()
+        if now - state.setdefault("finished_at", now) >= DOWNLOAD_HISTORY:
+            del downloads[at]
 
 
 def _cancel_downloads(*, user: str | None = None, videos: list, jam: str) -> None:
@@ -899,6 +905,8 @@ def jam_state(code: str, request: Request, response: Response):
     response.headers["X-Mydj-User"] = user
     metas = {s["id"]: _read_meta(s["id"]) for s in jam["songs"] if _meta_path(s["id"]).exists()}
     return {"code": code, "host": jam["host"], "in_jam": [s["id"] for s in jam["songs"]],
+            "youtube_ids": [video for meta in metas.values()
+                            for video in meta.get("youtube_ids", [meta.get("youtube_id")]) if video],
             "now": _title(metas[jam["now"]]) if jam["now"] in metas else None,
             "songs": [{"id": s["id"], "title": _title(metas[s["id"]]), "status": metas[s["id"]]["status"],
                        "by": s["by"], "mine": s["by"] == user, "from_library": s["from_library"]}
@@ -1058,7 +1066,24 @@ class RenderRequest(BaseModel):
     curve: list[tuple[float, float]] = Field(min_length=1, max_length=16)
 
 
-@app.post("/api/tracks/{tid}/render")
+def _track_access(request: Request) -> None:
+    if not KEY:
+        return
+    user = request.state.user
+    tid = request.path_params.get("tid") or request.path_params["path"].split("/", 1)[0]
+    with _users_lock:
+        if tid in _users.get(user, {}).get("songs", []):
+            return
+    with _jams_lock:
+        if any(time.time() - jam["last_added"] <= JAM_IDLE
+               and (user == jam["host"] or user in jam["guests"])
+               and any(song["id"] == tid for song in jam["songs"] + jam.get("removed", []))
+               for jam in _jams.values()):
+            return
+    raise HTTPException(404)
+
+
+@app.post("/api/tracks/{tid}/render", dependencies=[Depends(_track_access)])
 def render(tid: str, req: RenderRequest):
     """Key-locked stems for part of a song along a tempo curve (for tempo rides)."""
     if not _meta_path(tid).exists():
@@ -1080,7 +1105,7 @@ def render(tid: str, req: RenderRequest):
         return result
 
 
-@app.get("/api/tracks/{tid}/slice")
+@app.get("/api/tracks/{tid}/slice", dependencies=[Depends(_track_access)])
 def stem_slice(tid: str, stem: str, start: float, end: float):
     """A few seconds of original stems, mixed, as WAV (the beat bridge's drums, plus
     the bass for hip-hop's 808), so the page doesn't decode whole 4.5-minute stems.
@@ -1098,7 +1123,7 @@ def stem_slice(tid: str, stem: str, start: float, end: float):
     return Response(buf.getvalue(), media_type="audio/wav")
 
 
-@app.get("/api/tracks/{tid}/listen")
+@app.get("/api/tracks/{tid}/listen", dependencies=[Depends(_track_access)])
 def listen(tid: str):
     """A song's original as FLAC, for a browser that can't decode its own format (an iPhone and .opus),
     so it can play while it's still being prepared. Decoded losslessly: it sounds the same."""
@@ -1117,7 +1142,7 @@ def listen(tid: str):
         return Response(flac.read_bytes(), media_type="audio/flac")
 
 
-@app.get("/api/tracks/{tid}/peaks")
+@app.get("/api/tracks/{tid}/peaks", dependencies=[Depends(_track_access)])
 def peaks(tid: str):
     """How loud a song is along its length: 120 values from 0 to 1, for the Mix screen's waveform.
     Read from the original once (about a second), then kept beside it as peaks.json."""
@@ -1150,7 +1175,7 @@ def peaks(tid: str):
     return out
 
 
-@app.get("/data/{path:path}")
+@app.get("/data/{path:path}", dependencies=[Depends(_track_access)])
 def data_file(path: str):
     """A song's files: from the R2 bucket through a signed link, or from this Mac when R2 is off."""
     parts = path.split("/")  # not Path(): it drops "." and empty parts before they can be refused

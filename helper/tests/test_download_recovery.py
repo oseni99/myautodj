@@ -106,6 +106,52 @@ def test_old_attempt_cannot_retire_a_new_retry(server, queue):
     assert server.downloads[at]['status'] == 'queued'
 
 
+@pytest.mark.parametrize('status', ['done', 'error'])
+def test_terminal_progress_expires_after_retirement_but_remains_pollable_first(server, queue, monkeypatch, status):
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, 'time', lambda: clock[0])
+    client, _ = sign_up(server, 'ann')
+    server._queue_download('ann', server.DownloadRequest(id='abcdefghijk'))
+    at = ('ann', 'abcdefghijk', '')
+    state = server.downloads[at]
+    state['status'] = status
+    if status == 'done':
+        track = server._import(b'expiring progress', 'Expiry.opus', 'ann')
+        state['track_id'] = track['id']
+    server._retire_download(at, state)
+    assert not server._pending_downloads
+    clock[0] += 14 * 60
+    server._retire_download(at, state)
+    assert [s['id'] for s in client.get('/api/youtube/downloads').json()] == ['abcdefghijk']
+    clock[0] += 60
+    server._retire_download(at, state)
+    assert at not in server.downloads
+    assert client.get('/api/youtube/downloads').json() == []
+
+
+def test_progress_does_not_expire_until_retirement_is_durable(server, queue, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, 'time', lambda: clock[0])
+    server._queue_download(None, server.DownloadRequest(id='abcdefghijk'))
+    at = (None, 'abcdefghijk', '')
+    state = server.downloads[at]
+    state['status'] = 'error'
+    put = server.storage.put
+    monkeypatch.setattr(server.storage, 'put', lambda path: (_ for _ in ()).throw(OSError('bucket down')))
+    for _ in range(2):
+        with pytest.raises(OSError, match='bucket down'):
+            server._retire_download(at, state)
+        clock[0] += 3600
+    assert server.downloads[at] is state
+    assert json.dumps(at) in server._pending_downloads
+    monkeypatch.setattr(server.storage, 'put', put)
+    server._retire_download(at, state)
+    assert not server._pending_downloads and server.downloads[at] is state
+    clock[0] += 15 * 60
+    server._retire_download(at, state)
+    assert at not in server.downloads
+
+
 def test_cancelled_download_cannot_restore_a_deleted_song_after_progress_updates(server, queue, monkeypatch):
     client, _ = sign_up(server, 'ann')
     body = b'cancel during download'

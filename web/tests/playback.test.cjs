@@ -105,6 +105,41 @@ test('a failed next-song preload is retried after the connection recovers', asyn
   assert.equal(p.world.mixState().running, true);
 });
 
+test('Play rebuilds missing rendered stems and shares each render request with preloading', async () => {
+  const a = song('a'), b = song('b');
+  b.analysis.bpm = 125;
+  const p = player([a, b]), fetch = p.world.fetch, missing = new Set();
+  let renders = 0;
+  p.world.fetch = async (url, options) => {
+    if (url.endsWith('/render')) {
+      const generation = ++renders, { start, end } = JSON.parse(options.body);
+      return { ok: true, json: async () => ({
+        stems: Object.fromEntries(STEMS.map(stem => [stem, `/rendered/${generation}/${stem}`])),
+        map: [[0, start], [end - start, end]],
+      }) };
+    }
+    if (url.startsWith('/rendered/')) {
+      const generation = Number(url.split('/')[2]);
+      return { arrayBuffer: async () => {
+        if (missing.has(generation)) throw new Error('render file expired');
+        return new ArrayBuffer(0);
+      } };
+    }
+    return fetch(url, options);
+  };
+  p.element('mixPlay').onclick();
+  await settle();
+  assert.equal(renders, 2, 'preloading and playback share one request per song');
+  assert.equal(p.world.mixState().next.B.t.id, 'b');
+  missing.add(2);
+  p.element('mixPlay').onclick();
+  await settle();
+  p.element('mixPlay').onclick();
+  await settle();
+  assert.equal(renders, 3, 'retry asks the backend to rebuild the missing render');
+  assert.equal(p.world.mixState().next.B.t.id, 'b');
+});
+
 test('a song becoming ready during first load joins the playing plan', async () => {
   const a = song('a'), b = song('b'), p = player([a], { loading: true });
   p.element('mixPlay').onclick();

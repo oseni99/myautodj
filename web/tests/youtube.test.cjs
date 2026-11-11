@@ -69,6 +69,35 @@ test('a download request rejected by storage keeps an actionable Retry button', 
   assert.deepEqual(box.polls, [], 'a rejected request must not become unrecognized pending state');
 });
 
+for (const jam of ['', 'shared']) {
+  test(`missing ${jam || 'library'} progress becomes retryable after a suspended tab returns`, async () => {
+    const box = searchBox();
+    box.world.window.jamCode = jam;
+    await box.search();
+    await box.add();
+    box.downloads.clear();
+    await box.tick();
+    assert.match(box.html(), /data-add="video"/);
+    assert.match(box.html(), /Retry/);
+  });
+}
+
+test('a missing progress response cannot overwrite an Add completed while polling', async () => {
+  const box = searchBox();
+  await box.search();
+  await box.add();
+  const fetch = box.world.accountFetch;
+  let finish;
+  box.world.accountFetch = (url, options) => url.startsWith('/api/youtube/downloads')
+    ? new Promise(resolve => { finish = () => resolve({ json: async () => [] }); }) : fetch(url, options);
+  const polling = box.tick();
+  await box.add();
+  finish();
+  await polling;
+  assert.match(box.html(), /Queued/);
+  assert.doesNotMatch(box.html(), /Retry/);
+});
+
 test('connection startup errors ask for retry without claiming the video was removed', () => {
   const world = {};
   vm.createContext(world);

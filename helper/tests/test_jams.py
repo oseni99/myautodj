@@ -172,6 +172,16 @@ def test_guests_see_everyone_s_songs(server, jam):
     assert [(s["by"], s["mine"]) for s in songs] == [("ann", False)], "bob sees ann's song, marked as hers"
 
 
+def test_guest_membership_survives_retired_download_progress_and_omits_removed_songs(server, jam):
+    a, b, code = jam
+    tid = ready(server, b'completed guest membership', user='ann')
+    server._update(tid, youtube_ids=['canonical01', 'alternate01'])
+    a.post(f'/api/jams/{code}/songs', json={'id': tid})
+    assert b.get(f'/api/jams/{code}').json()['youtube_ids'] == ['canonical01', 'alternate01']
+    a.delete(f'/api/jams/{code}/songs/{tid}')
+    assert b.get(f'/api/jams/{code}').json()['youtube_ids'] == []
+
+
 def test_undo_puts_a_song_back_where_it_was(server, jam):
     a, b, code = jam
     first, second = (ready(server, body, user="ann") for body in (b"first song", b"second song"))

@@ -79,8 +79,9 @@ const post = (url, body) => accountFetch(url, { method: "POST", headers: { "Cont
 const draw = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
 const code = location.pathname.split("/")[2];
 let state = null, library = [], yt = { q: "", results: [], note: "", busy: false }, asked = new Set(), submitting = new Set();
-// Asked for, and its download hasn't failed: a failed one can be added again.
-const added = id => submitting.has(id) || asked.has(id) && !state?.downloading.some(d => d.id === id && d.status === "error");
+const added = id => submitting.has(id) || state?.youtube_ids?.includes(id)
+  || state?.downloading.some(d => d.id === id && d.status !== "error")
+  || asked.has(id) && !state?.downloading.some(d => d.id === id && d.status === "error");
 let toastTimer;
 const toast = text => { $("toastText").textContent = text; $("toast").classList.remove("out"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.add("out"), 3000); };
 const query = () => $("q").value.trim();
@@ -158,6 +159,8 @@ async function loadState() {
   const next = await r.json(), nextLibrary = await songs.json();
   if (!next || !Array.isArray(nextLibrary)) throw new Error("Invalid jam");
   state = next; library = nextLibrary;
+  for (const id of asked)
+    if (!submitting.has(id) && !state.downloading.some(d => d.id === id && d.status !== "error")) asked.delete(id);
   jamState = "ready";
   $("jam").inert = false;
   $("retry").hidden = true;
